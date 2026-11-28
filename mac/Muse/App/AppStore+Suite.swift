@@ -238,6 +238,8 @@ final class SuiteState {
     var swapEstimates: [String: ShotEstimate] = [:]
     var swapError: String?
     var swapJobIds: [String] = []
+    /// Set to open the model picker on screen (New Swap's or the composer's); the pill clears it as it opens.
+    var openModelPicker = false
     // New Swap (beta, plans/new-swap.md): the header switch (remembered on this Mac), the panel's toggles, its estimate
     // and the model pill's list.
     var swapVariant: SwapVariant = SwapVariant.saved
@@ -989,6 +991,12 @@ extension AppStore {
     func retakeShot(_ job: Job) {
         if job.isPhoto { return generatePhoto() } // WS19: the Photo composer's run again
         if suite.shotJobIds.contains(job.id) { generateShot() } else if suite.swapJobIds.contains(job.id) { generateSwap() } else { runAgain(job) }
+    }
+
+    /// "Pick another model" on a take a retry can't fix (provider_no_access): the model picker opens where the take was
+    /// made (New Swap's Model pill, else the composer's).
+    func pickAnotherModel(_ job: Job) {
+        suite.openModelPicker = true
     }
 
     /// "Try Standard": the same shot one tier down.

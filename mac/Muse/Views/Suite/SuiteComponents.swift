@@ -272,13 +272,21 @@ struct SuiteResultPane: View {
                     } else {
                         Text(ScreenCopy.recoverByOwner).font(t.body(11)).foregroundStyle(.white.opacity(0.8))
                     }
+                } else if let j = job, !j.canRetry {
+                    // A retry would be refused the same way (MAGI-2 not open on the account, owner 2026-11-28): no Retry or
+                    // Try Draft; pick another model.
+                    Button { store.pickAnotherModel(j) } label: {
+                        Text("Pick another model").font(t.scale.label.font).foregroundStyle(.white).padding(.horizontal, 12).frame(height: 26).background(t.rec)
+                    }
+                    .buttonStyle(.plain)
                 } else if let j = job {
                     Button { store.retakeShot(j) } label: {
                         // Not free: the failed run was refunded and the retry is a new run (owner bug 2026-11-11).
                         Text(j.isPhoto ? "Make again" : j.cost > 0 ? ScreenCopy.retryLabel(cost: j.cost, estimate: 0) : "Retry").font(t.scale.label.font).foregroundStyle(.white).padding(.horizontal, 12).frame(height: 26).background(t.rec)
                     }
                     .buttonStyle(.plain)
-                    if let lower, !j.isPhoto {
+                    // Only where the quality ladder applies (a New Swap model sets its own resolutions; MAGI-2 has no Draft).
+                    if let lower, !j.isPhoto, j.offersLowerTier {
                         Button { store.tryCheaper(j) } label: {
                             Text("Try \(SuiteText.tierLabel(lower))").font(t.scale.label.font).foregroundStyle(.white)
                                 .padding(.horizontal, 12).frame(height: 26).overlay(Rectangle().strokeBorder(.white, lineWidth: 1))
