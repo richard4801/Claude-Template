@@ -220,7 +220,7 @@ describe('Bring your own provider · Muapi against a FAKE Muapi (recorded fixtur
     try {
       const kinds = (await owner.req('GET', '/v1/providers/kinds')).body.kinds;
       expect(kinds.map((k: any) => k.kind)).toEqual(['replicate', 'fal', 'muapi', 'higgsfield', 'wavespeed']);
-      expect(kinds[2]).toEqual({ kind: 'muapi', label: 'Muapi', keyHint: 'An API key from muapi.ai → Access keys', keyUrl: 'https://muapi.ai/access-keys' });
+      expect(kinds[2]).toEqual({ kind: 'muapi', label: 'Muapi', keyHint: 'An API key from muapi.ai → Access keys', keyUrl: 'https://muapi.ai/access-keys', catalog: 'live', price: 'quote' });
 
       const bad = await owner.req('POST', '/v1/providers', { kind: 'muapi', apiKey: 'mu_wrong_key_0000' });
       expect(bad.status).toBe(400);

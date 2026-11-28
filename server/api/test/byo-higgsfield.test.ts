@@ -199,7 +199,7 @@ describe('Bring your own provider · Higgsfield against a FAKE Higgsfield (no mo
       calls.length = 0;
       const kinds = (await owner.req('GET', '/v1/providers/kinds')).body.kinds;
       expect(kinds.map((k: any) => k.kind)).toEqual(['replicate', 'fal', 'muapi', 'higgsfield', 'wavespeed']);
-      expect(kinds[3]).toEqual({ kind: 'higgsfield', label: 'Higgsfield', keyHint: 'An API key from console.higgsfield.ai, as KEY_ID:KEY_SECRET', keyUrl: 'https://console.higgsfield.ai', serverKey: true });
+      expect(kinds[3]).toEqual({ kind: 'higgsfield', label: 'Higgsfield', keyHint: 'An API key from console.higgsfield.ai, as KEY_ID:KEY_SECRET', keyUrl: 'https://console.higgsfield.ai', catalog: 'live+docs', price: 'quote+list', serverKey: true });
       expect(kinds.slice(0, 3).some((k: any) => k.serverKey)).toBe(false);
       expect((await member!.req('POST', '/v1/providers', { kind: 'higgsfield' })).status).toBe(403);
 
