@@ -516,6 +516,8 @@ struct RemixModelPill: View {
         .buttonStyle(.plain)
         .help("Model: \(title)")
         .accessibilityLabel("Model: \(title)")
+        // "Pick another model" on a failed take opens this list.
+        .onChange(of: store.suite.openModelPicker) { _, ask in if ask { store.suite.openModelPicker = false; open = true } }
         .popover(isPresented: $open, arrowEdge: .top) {
             RemixModelList(onPick: { open = false })
                 .environment(store).environment(\.theme, t)

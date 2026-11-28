@@ -44,6 +44,24 @@ final class ScreenCopyTests: XCTestCase {
         XCTAssertEqual(ScreenCopy.retryLabel(cost: 0, estimate: 0.67), "Retry · $0.67")
     }
 
+    /// Owner 2026-11-28: a New Swap take MAGI-2 refused for access (provider_no_access) offers no Retry and no Try Draft.
+    func testNoAccessFailureOffersNoRetryAndNoDraft() throws {
+        let json = #"{"id":"j7","state":"failed","request":{"engine":"suite","quality":"standard","mode":"remix"},"errorCode":"provider_no_access","error":"MAGI-2 isn't open on our Higgsfield account yet · you weren't charged","cost":0.72}"#
+        let j = try JSONDecoder().decode(Job.self, from: Data(json.utf8))
+        XCTAssertFalse(j.canRetry)
+        XCTAssertFalse(j.offersLowerTier, "New Swap: the model sets its resolutions")
+        XCTAssertEqual(j.request.mode, "remix")
+        var other = j
+        other.errorCode = "provider_timeout"
+        XCTAssertTrue(other.canRetry)
+        other.retryable = false
+        XCTAssertFalse(other.canRetry, "the server says a retry can't work")
+        let shot = try JSONDecoder().decode(Job.self, from: Data(#"{"id":"j8","state":"failed","request":{"engine":"suite","quality":"standard"}}"#.utf8))
+        XCTAssertTrue(shot.canRetry)
+        XCTAssertTrue(shot.offersLowerTier)
+        XCTAssertNil(shot.retryable)
+    }
+
     /// A job the provider made and charged for but the server couldn't save: Recover (free, owner), never "not charged".
     func testPaidUnsavedJobOffersRecover() throws {
         let json = #"{"id":"j9","state":"failed","request":{"engine":"replicate","quality":"hd"},"errorCode":"provider_paid_unsaved","error":"Your video was made (the provider charged the studio) but MUSE couldn't save it · it can be recovered for free"}"#

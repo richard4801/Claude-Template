@@ -459,6 +459,8 @@ public struct JobRequest: Codable, Hashable, Sendable {
     public var speakingSource: String?
     /// Owner only (WS13): the classic swap's model, POST /v1/jobs `engineModel`; nil = the studio's default.
     public var engineModel: String?
+    /// A Suite job's mode ("remix" for New Swap, "shot", "swap"…); nil for older jobs.
+    public var mode: String?
 
     public init(title: String, modelId: String, outfitId: String, clipId: String, engine: String = Engine.h3.rawValue, steps: Int = 10,
                 use: String = ClipUse.first.rawValue, takes: Int = 1, keepAudio: Bool = true, lipSync: Bool = false,
@@ -485,6 +487,7 @@ public struct JobRequest: Codable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case title, modelId, outfitId, clipId, engine, steps, use, takes, keepAudio, lipSync, background, backgroundMotion, clipSeconds, queue, quality
         case speaking, speakingSource // prompt scripts (workstream 4)
+        case mode
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -505,6 +508,7 @@ public struct JobRequest: Codable, Hashable, Sendable {
         quality = c.o(.quality)
         speaking = c.o(.speaking)
         speakingSource = c.o(.speakingSource)
+        mode = c.o(.mode)
     }
 
     /// A Draft / Standard / HD request: `{engine: "replicate", quality}`, always the whole clip, no lip sync or background photo.
@@ -584,6 +588,8 @@ public struct Job: Codable, Hashable, Sendable, Identifiable {
     public var draft: SuiteDraft?
     /// A Photo run's stills (WS19: `request.engine == "photo"`; they are takes without a job id).
     public var takeIds: [String]?
+    /// The server's word on whether running it again could work (nil: not sent; older servers and most jobs).
+    public var retryable: Bool?
 
     public init(id: String, title: String, modelId: String, modelName: String, outfitId: String, request: JobRequest, state: String, progress: Double = 0,
                 take: Int = 1, step: Int = 0, totalSteps: Int = 10, phase: String = "", secondsLeft: Double = 0, totalSeconds: Double = 0, cost: Double = 0,
@@ -618,6 +624,7 @@ public struct Job: Codable, Hashable, Sendable, Identifiable {
         case engineText = "engineLabel"
         case draft // AI suite (workstream 1)
         case takeIds // WS19
+        case retryable
     }
 
     public init(from d: Decoder) throws {
@@ -655,6 +662,7 @@ public struct Job: Codable, Hashable, Sendable, Identifiable {
         billedSeconds = c.o(.billedSeconds)
         draft = c.o(.draft) // AI suite (workstream 1)
         takeIds = c.o(.takeIds)
+        retryable = c.o(.retryable)
     }
 
     /// A Photo run shown as a job (WS19): its stills are `takeIds`.
@@ -776,6 +784,14 @@ public struct Job: Codable, Hashable, Sendable, Identifiable {
     /// brings it back with Recover (free, POST /v1/jobs/:id/recover). Retry would pay for it again.
     public var canRecover: Bool { isFailed && Job.recoverCodes.contains(errorCode ?? "") }
     public static let recoverCodes: Set<String> = ["provider_paid_unsaved", "provider_unconfirmed"]
+    /// Failures a retry would meet the same way (MAGI-2 not open on the studio's Higgsfield account): no Retry; pick
+    /// another model instead (owner 2026-11-28).
+    public static let noRetryCodes: Set<String> = ["provider_no_access"]
+    /// Retry makes sense: not when the server says it can't work, or the failure is one a retry meets again.
+    public var canRetry: Bool { retryable != false && !Job.noRetryCodes.contains(errorCode ?? "") }
+    /// "Try Draft" (one tier down) makes sense: the quality ladder applies. Not to a New Swap take, whose model sets
+    /// its own resolutions (MAGI-2 has no Draft).
+    public var offersLowerTier: Bool { request.mode != "remix" }
     public var isActive: Bool { state == "running" || state == "queued" }
     public var isRunning: Bool { state == "running" }
     public var isQueued: Bool { state == "queued" }

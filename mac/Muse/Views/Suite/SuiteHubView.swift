@@ -367,5 +367,7 @@ struct SuiteModelPill: View {
         .popover(isPresented: $open, arrowEdge: .top) {
             ModelPickerList(onPick: { open = false }).environment(store).environment(\.theme, t)
         }
+        // "Pick another model" on a failed take opens this list.
+        .onChange(of: store.suite.openModelPicker) { _, ask in if ask { store.suite.openModelPicker = false; open = true } }
     }
 }

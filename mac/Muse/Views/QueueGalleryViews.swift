@@ -55,7 +55,7 @@ struct QueueView: View {
                         // Already made and charged at the provider: Recover is free (owner only); Retry would pay again.
                         if store.isOwner { RButton(ScreenCopy.recoverLabel, small: true) { store.recover(f) } }
                         else { Text(ScreenCopy.recoverByOwner).scaled(t.scale.caption, t.roles.ink2) }
-                    } else {
+                    } else if f.canRetry {
                         RButton(f.isPhoto ? "Make again" : ScreenCopy.retryLabel(cost: f.cost, estimate: Pricing.totalCost(f.request.spec)), small: true) { store.retry(f) }
                     }
                     RButton("Dismiss", kind: .plain, small: true) { store.dismissFailure(f) }
