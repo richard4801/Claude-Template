@@ -175,7 +175,8 @@ struct CustomModelRow: View {
             Button { store.selectCustomModel(selected ? nil : c.id) } label: {
                 HStack(spacing: Space.s3) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(c.shownName).scaled(t.scale.body, t.roles.ink).lineLimit(1)
+                        // Under its provider's heading: the model's own name (the inspector shows "Name · Provider").
+                        Text(c.displayName).scaled(t.scale.body, t.roles.ink).lineLimit(1)
                         Text(c.needsSetup ? "Needs setting up" : modes.isEmpty ? "Not used anywhere yet" : modes)
                             .scaled(t.scale.caption, c.needsSetup ? t.roles.caution : t.roles.ink2).lineLimit(1)
                     }
@@ -211,6 +212,11 @@ struct CustomModelInspector: View {
         let c = model
         VStack(alignment: .leading, spacing: Space.s4) {
             ModelHeading(name: c.shownName, sub: c.ref, kind: c.kind, price: c.price, note: c.availabilityNote)
+            // Kept near the top so they're in view in an 800 pt window (run 770).
+            HStack(spacing: Space.s3) {
+                RButton("Rename", kind: .quiet, small: true) { newName = c.displayName; renaming = true }
+                RButton("Remove model", kind: .danger, small: true) { removing = true }
+            }
             if c.needsSetup && !c.setup.isEmpty {
                 VStack(alignment: .leading, spacing: Space.s1) {
                     Text("Needs setting up").scaled(t.scale.label, t.roles.caution)
@@ -221,10 +227,6 @@ struct CustomModelInspector: View {
                 UseForList(uses: c.uses, busy: false) { use, on in store.setModelUse(c, use: use, on: on) }
             }
             if let e = store.providersState.inspectorError { InlineNotice(e, tone: .caution) }
-            HStack(spacing: Space.s3) {
-                RButton("Rename", kind: .quiet, small: true) { newName = c.displayName; renaming = true }
-                RButton("Remove model", kind: .danger, small: true) { removing = true }
-            }
         }
         .alert("Rename model", isPresented: $renaming) {
             TextField("Name", text: $newName)
@@ -281,7 +283,10 @@ struct ProviderBrowser: View {
             .padding(.bottom, Space.s4)
             HStack(alignment: .top, spacing: Space.s6) {
                 list.frame(maxWidth: .infinity, alignment: .leading)
-                CatalogInspector(provider: p).frame(width: 300, alignment: .leading)
+                // The inspector only beside a list (not next to an error or an empty search).
+                if !s.catalog.isEmpty && s.catalogError == nil && SnapshotRunner.state.overlay != "providers_catalog_error" {
+                    CatalogInspector(provider: p).frame(width: 300, alignment: .leading)
+                }
             }
         }
         .confirmationDialog("Remove \(p.label)?", isPresented: $removing) {
@@ -359,7 +364,7 @@ struct CatalogInspector: View {
             VStack(alignment: .leading, spacing: Space.s4) {
                 ModelHeading(name: m.name, sub: m.ref, kind: m.kind, price: m.price, note: m.availabilityNote)
                 if let d = m.description, !d.isEmpty {
-                    Text(d).scaled(t.scale.body, t.roles.ink2).fixedSize(horizontal: false, vertical: true)
+                    Text(d).scaled(t.scale.body, t.roles.ink2).lineLimit(3).fixedSize(horizontal: false, vertical: true).help(d)
                 }
                 if !m.ready {
                     Text("Needs a setting MUSE can't fill in yet (\(m.missing.joined(separator: ", "))). It's added switched off.")
@@ -370,15 +375,20 @@ struct CatalogInspector: View {
                     if let e = s.inspectorError { InlineNotice(e, tone: .caution) }
                     Text("Added. Its uses are saved as you tick them.").scaled(t.scale.caption, t.roles.ink2)
                 } else {
+                    // The primary, in view above the list of modes (run 770), saying what it adds: "Add for Swap".
+                    let shown: [ProviderUse] = m.uses.map { (u: ProviderUse) -> ProviderUse in var x = u; x.on = s.pendingUses.contains(u.use) && u.capable; return x }
+                    let modes = ProviderUse.summary(shown)
+                    RButton(s.busy ? "Adding…" : modes.isEmpty ? "Add model" : "Add for \(modes)", kind: .action, off: s.busy || provider.status == "invalid") {
+                        store.addCatalogModel(m)
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityLabel(modes.isEmpty ? "Add model" : "Add model for \(modes)")
+                    if let e = s.inspectorError { InlineNotice(e, tone: .caution) }
                     if !m.uses.isEmpty {
-                        let shown: [ProviderUse] = m.uses.map { (u: ProviderUse) -> ProviderUse in var x = u; x.on = s.pendingUses.contains(u.use) && u.capable; return x }
                         UseForList(uses: shown, busy: s.busy) { use, on in
                             if on { s.pendingUses.insert(use) } else { s.pendingUses.remove(use) }
                         }
                     }
-                    if let e = s.inspectorError { InlineNotice(e, tone: .caution) }
-                    RButton(s.busy ? "Adding…" : "Add model", kind: .action, off: s.busy || provider.status == "invalid") { store.addCatalogModel(m) }
-                        .keyboardShortcut(.defaultAction)
                 }
             }
         } else {
@@ -431,13 +441,15 @@ struct UseForList: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(u.label).scaled(t.scale.body, u.capable ? t.roles.ink : t.roles.ink2)
                             if !u.detail.isEmpty {
-                                Text(u.detail).scaled(t.scale.caption, t.roles.ink2).fixedSize(horizontal: false, vertical: true)
+                                Text(u.detail).scaled(t.scale.caption, t.roles.ink2).lineLimit(1).truncationMode(.tail)
                             }
                         }
                     }
                     .toggleStyle(.checkbox)
                     .disabled(!u.capable || busy)
+                    .help(u.detail)
                     .accessibilityLabel("Use for \(u.label)")
+                    .accessibilityHint(u.detail)
                     if !u.capable, let why = u.why {
                         Text(why).scaled(t.scale.caption, t.roles.caution).fixedSize(horizontal: false, vertical: true).padding(.leading, 20)
                     }
