@@ -338,9 +338,9 @@ export class SuiteService {
   /** Plans the shot. Throws engine_unavailable / nothing_fits. Swap shots return the existing engine's estimate. */
   async plan(u: AuthUser, r: ShotRequest) {
     if (this.mode === 'off') throw new ApiError(400, 'engine_unavailable', "The AI suite isn't switched on yet");
-    if (r.engineModel?.startsWith('c_')) { // WS5: a custom model makes plain shots only
-      if (r.mode === 'swap' || r.mode === 'recast' || r.mode === 'extend' || r.cast?.length || r.extend) throw badRequest('That model makes shots only');
-      await this.byo.checkUse(u, r.engineModel, 'video');
+    if (r.engineModel?.startsWith('c_')) { // WS5: a custom model runs the modes the owner switched on for it (byo/uses.ts)
+      if (r.mode === 'swap' || r.mode === 'recast' || r.cast?.length) throw badRequest('That model can’t do this here · use it from Swap (New Swap), Shot or Extend');
+      await this.byo.checkUse(u, r.engineModel, 'video', r.mode === 'remix' ? 'swap' : r.mode === 'extend' || r.extend ? 'extend' : 'shot');
     }
     // New Swap (plans/new-swap.md): its own planner; the old Swap and Recast paths below are untouched.
     if (r.mode === 'remix') return this.remixPlan(u, r);

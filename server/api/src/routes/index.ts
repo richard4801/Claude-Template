@@ -1315,7 +1315,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
     // WS13: nothing picked → the studio's Photo default (a Replicate model or a custom one), if it is still available.
     const imageModel = p.imageModel ?? (p.engineModel ? undefined : (await modelChoice(ctx).choose(u, 'photo'))?.model);
     const custom = p.engineModel ?? (imageModel?.startsWith('c_') ? imageModel : undefined);
-    const engine = custom ? (await ctx.suite.byo.checkUse(u, custom, 'image'), { provider: 'byo' as const, model: custom }) : undefined;
+    const engine = custom ? (await ctx.suite.byo.checkUse(u, custom, 'image', 'photo'), { provider: 'byo' as const, model: custom }) : undefined;
     if (imageModel && !custom && !MODEL_ID_RE.test(imageModel)) throw badRequest('imageModel: use owner/name or a custom model id');
     // Priced and run on that model (planShoot); passed as checked step models so a member can run on the studio default.
     const steps = imageModel && !custom ? { shot: imageModel } : undefined;

@@ -219,7 +219,7 @@ describe('Bring your own provider · Muapi against a FAKE Muapi (recorded fixtur
     const { owner } = await people(a, 0);
     try {
       const kinds = (await owner.req('GET', '/v1/providers/kinds')).body.kinds;
-      expect(kinds.map((k: any) => k.kind)).toEqual(['replicate', 'fal', 'muapi', 'higgsfield']);
+      expect(kinds.map((k: any) => k.kind)).toEqual(['replicate', 'fal', 'muapi', 'higgsfield', 'wavespeed']);
       expect(kinds[2]).toEqual({ kind: 'muapi', label: 'Muapi', keyHint: 'An API key from muapi.ai → Access keys', keyUrl: 'https://muapi.ai/access-keys' });
 
       const bad = await owner.req('POST', '/v1/providers', { kind: 'muapi', apiKey: 'mu_wrong_key_0000' });
@@ -310,9 +310,14 @@ describe('Bring your own provider · Muapi against a FAKE Muapi (recorded fixtur
       await owner.req('PATCH', '/v1/engines/members', { showProviderNames: true });
       // A custom video model is in the video pickers (the list loads the studio's custom models itself).
       expect((await owner.req('GET', '/v1/engines?purpose=shot')).body.engines.find((e: any) => e.model === vm.id)).toMatchObject({ name: 'House Motion', custom: true });
-      // A custom image model serves every image purpose, and can be the studio's default for each.
+      // A custom image model serves the image modes switched on for it (byo/uses.ts: on when added, where it can): this one
+      // edits a picture, so Background plates (from words alone) say why not.
+      const uses = (await owner.req('GET', '/v1/providers/models')).body.models.find((m: any) => m.id === im.id).uses;
+      expect(uses.map((x: any) => [x.use, x.on])).toEqual([['photo', true], ['outfit', true], ['character', true], ['plate', false]]);
+      expect(uses.find((x: any) => x.use === 'plate')).toMatchObject({ capable: false, why: 'It needs a picture to work from' });
       for (const purpose of ['photo', 'outfit', 'character', 'plate']) {
-        expect((await owner.req('GET', `/v1/engines?purpose=${purpose}`)).body.engines.map((e: any) => e.model), purpose).toContain(im.id);
+        const listed = (await owner.req('GET', `/v1/engines?purpose=${purpose}`)).body.engines.map((e: any) => e.model);
+        if (purpose === 'plate') expect(listed, purpose).not.toContain(im.id); else expect(listed, purpose).toContain(im.id);
       }
       expect((await owner.req('PATCH', '/v1/engines/defaults', { outfit: im.id })).status).toBeLessThan(300);
       expect((await owner.req('GET', '/v1/engines?purpose=outfit')).body.default).toBe(im.id);

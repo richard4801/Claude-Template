@@ -198,7 +198,7 @@ describe('Bring your own provider · Higgsfield against a FAKE Higgsfield (no mo
     try {
       calls.length = 0;
       const kinds = (await owner.req('GET', '/v1/providers/kinds')).body.kinds;
-      expect(kinds.map((k: any) => k.kind)).toEqual(['replicate', 'fal', 'muapi', 'higgsfield']);
+      expect(kinds.map((k: any) => k.kind)).toEqual(['replicate', 'fal', 'muapi', 'higgsfield', 'wavespeed']);
       expect(kinds[3]).toEqual({ kind: 'higgsfield', label: 'Higgsfield', keyHint: 'An API key from console.higgsfield.ai, as KEY_ID:KEY_SECRET', keyUrl: 'https://console.higgsfield.ai', serverKey: true });
       expect(kinds.slice(0, 3).some((k: any) => k.serverKey)).toBe(false);
       expect((await member!.req('POST', '/v1/providers', { kind: 'higgsfield' })).status).toBe(403);
@@ -219,10 +219,11 @@ describe('Bring your own provider · Higgsfield against a FAKE Higgsfield (no mo
         ['kling-video/v2.6/pro/image-to-video', 'video', true, 0.07], ['kling-video/v2.6/pro/text-to-video', 'video', true, 0.07]]);
       expect(calls.filter(c => c.url.startsWith('/hf/estimate/')).every(c => c.auth === `Key ${HF_SERVER}`)).toBe(true);
 
-      // Genjutsu motion transfer can be browsed and added, but needs a source video MUSE doesn't send custom models yet.
+      // Genjutsu motion transfer needs a source video: added, it is used for Swap (the clip in video_url) and makes no shots.
       const gj = await owner.req('POST', `/v1/providers/${pid}/models`, { ref: 'higgsfield/genjutsu/motion-transfer/v1.0', displayName: 'Motion transfer' });
       expect(gj.status).toBe(201);
-      expect(gj.body).toMatchObject({ providerKind: 'higgsfield', kind: 'video', status: 'needs_setup', missing: ['video_url'] });
+      expect(gj.body).toMatchObject({ providerKind: 'higgsfield', kind: 'video', missing: [], swap: { on: true, capable: true } });
+      expect(gj.body.uses.filter((u: any) => u.on).map((u: any) => u.use)).toEqual(['swap']);
       expect((await owner.req('POST', `/v1/providers/${pid}/models`, { ref: 'acme/undocumented-model' })).status).toBe(404);
       expect((await owner.req('POST', `/v1/providers/${pid}/models`, { ref: '../requests/x' })).status).toBe(400);
 

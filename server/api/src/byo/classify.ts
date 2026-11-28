@@ -39,6 +39,10 @@ export type Analysis = {
   videoRequired?: boolean;
   /** The owner's choice (owner 2026-11-28): use this model for Swap (needs a video input and an image input). */
   useForSwap?: boolean;
+  /** The owner's "Use for" (byo/uses.ts): the MUSE modes this model is used in. Older analyses don't have it. */
+  uses?: string[];
+  /** The provider's availability when it was added ("available", "contact_sales", …), when it says. */
+  availability?: string | null;
 };
 
 type Json = Record<string, any>;

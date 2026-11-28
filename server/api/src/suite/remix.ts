@@ -162,7 +162,8 @@ const ROUTE_RANK: Record<RemixRoute, number> = { edit: 0, reference: 1, frames: 
  */
 export function remixModels(x: RemixToggles, o: PickOpts): (RemixCandidate & { unavailable: string | null })[] {
   // One entry per provider (owner 2026-11-15): "Seedance 2.5 · Higgsfield" is listed next to "Seedance 2.5 · Replicate".
-  const all = [...MODELS.filter(m => m.status !== 'removed'), ...(o.studioId ? customModelsOf(o.studioId) : [])];
+  // Custom models only when the owner switched Swap on for them (byo/uses.ts: their `edit` block).
+  const all = [...MODELS.filter(m => m.status !== 'removed'), ...(o.studioId ? customModelsOf(o.studioId).filter(m => !!m.edit) : [])];
   const order = autoOrder(x);
   const rank = (m: ModelSpec) => { const i = order.indexOf(m.id); return i >= 0 ? i : 100 + ROUTE_RANK[routeOf(m)] * 100 + (m.byo ? 50 : 0); };
   return all.map((m, i) => ({ m, i })).sort((a, b) => rank(a.m) - rank(b.m) || a.i - b.i)

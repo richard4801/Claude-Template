@@ -219,7 +219,9 @@ export class ModelChoice {
     // WS5: the studio's custom image models, for every image purpose (Photo, Outfits, Character photos, Background plates).
     for (const c of await this.ctx.suite.byo.catalog({ ...u, studioId, role: 'owner' } as AuthUser)) if (c.kind === 'image') {
       const cc = c as typeof c & { provider?: string };
-      out.push({ model: c.id, name: c.name, kind: 'image', purposes: [...IMAGE_PURPOSES], custom: true, provider: cc.provider, notice: null,
+      // Only the image modes the owner switched on for it (byo/uses.ts).
+      const uses = (c as typeof c & { uses?: string[] }).uses;
+      out.push({ model: c.id, name: c.name, kind: 'image', purposes: IMAGE_PURPOSES.filter(p => !uses || uses.includes(p)), custom: true, provider: cc.provider, notice: null,
         limits: { ...noLimits, aspectRatios: c.aspectRatios }, resolution: null, price: c.price as Price, inputs: c.inputs });
     }
     return out;
@@ -268,7 +270,8 @@ export class ModelChoice {
     if (PURPOSE_INFO[purpose].kind !== 'video') return all.filter(e => e.purposes.includes(purpose));
     const native = all.filter(e => e.purposes.includes(purpose));
     // Our GPU's swap engines (Edit, Fast) run only the classic swap: they can't be adapted to other purposes.
-    const rest = all.filter(e => !e.purposes.includes(purpose) && e.provider !== 'runpod');
+    // Custom models run only the modes the owner switched on for them (byo/uses.ts): they aren't adapted to others.
+    const rest = all.filter(e => !e.purposes.includes(purpose) && e.provider !== 'runpod' && !e.custom);
     return [...native.map(e => ({ ...e, fit: 'native' as const })), ...rest.map(e => ({ ...e, fit: 'adapted' as const, fitNote: adaptNote(e.model, e.name, purpose) }))];
   }
 

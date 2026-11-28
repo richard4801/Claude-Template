@@ -5,7 +5,8 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
-import { clips } from '../src/db/schema.js';
+import { clips, generatedImages, outfits } from '../src/db/schema.js';
+import { eq } from 'drizzle-orm';
 import { WAVESPEED_CURATED, WaveSpeedAdapter, wavespeedError, wavespeedSchema } from '../src/byo/adapters.js';
 import { analyse } from '../src/byo/classify.js';
 import { swapFit } from '../src/byo/service.js';
@@ -71,6 +72,9 @@ describe('WaveSpeed against a FAKE WaveSpeed', () => {
               api_schema: { api_schemas: [{ type: 'model_run', method: 'POST', api_path: `/api/v3/${R2V}`, request_schema: curated(R2V).request_schema }] } },
             { model_id: 'wavespeed-ai/z-image/turbo', name: 'Z-Image Turbo', base_price: 0.005, type: 'text-to-image', description: 'fast images',
               api_schema: { api_schemas: [{ type: 'model_run', request_schema: { type: 'object', required: ['prompt'], properties: { prompt: { type: 'string' }, size: { type: 'string', enum: ['1024*1024'] } } } }] } },
+            { model_id: 'wavespeed-ai/qwen-image/edit-plus', name: 'Qwen Image Edit Plus', base_price: 0.02, type: 'image-to-image', description: 'edit with references',
+              api_schema: { api_schemas: [{ type: 'model_run', request_schema: { type: 'object', required: ['prompt'], properties: { prompt: { type: 'string' },
+                images: { type: 'array', items: { type: 'string' }, maxItems: 3 }, size: { type: 'string', enum: ['1024*1536'] } } } }] } },
             { model_id: 'some/llm', name: 'An LLM', type: 'text-to-text' },
           ] });
         }
@@ -169,7 +173,9 @@ describe('WaveSpeed against a FAKE WaveSpeed', () => {
     it('MAGI-2 reference-to-video: added, Use for Swap on, priced $0.08/s; the remix goes as videos + images with @ tokens', async () => {
       const m = (await owner.req('POST', `/v1/providers/${pid}/models`, { ref: R2V, displayName: 'MAGI-2' })).body;
       mid = m.id;
-      expect(m).toMatchObject({ kind: 'video', status: 'ready', takesVideo: true, swap: { on: false, capable: true }, price: { basis: 'per_second', costUsd: 0.08 } });
+      // One click: Shot and Swap are on from the start (it takes words, pictures and a video).
+      expect(m).toMatchObject({ kind: 'video', status: 'ready', takesVideo: true, swap: { on: true, capable: true }, price: { basis: 'per_second', costUsd: 0.08 } });
+      expect(m.uses.map((u: any) => [u.use, u.on])).toEqual([['shot', true], ['swap', true], ['extend', false]]);
       const on = await owner.req('PATCH', `/v1/providers/models/${mid}`, { swap: true, enabled: true });
       expect(on.status, JSON.stringify(on.body)).toBe(200);
       const spec = modelById(mid)!;
@@ -187,6 +193,38 @@ describe('WaveSpeed against a FAKE WaveSpeed', () => {
       for (const k of Object.keys(body)) expect(curated(R2V).request_schema.properties).toHaveProperty(k);
       const swap = (await owner.req('GET', '/v1/engines?purpose=swap')).body.engines as any[];
       expect(swap.find(e => e.model === mid)).toMatchObject({ fit: 'native' });
+    });
+    it('image models: their uses on by what they take; they run Photo, Outfits and Character photos end to end; a use that is off is refused', async () => {
+      const edit = (await owner.req('POST', `/v1/providers/${pid}/models`, { ref: 'wavespeed-ai/qwen-image/edit-plus', displayName: 'Qwen Edit' })).body;
+      expect(edit.uses.map((u: any) => [u.use, u.on])).toEqual([['photo', true], ['outfit', true], ['character', true], ['plate', true]]);
+      const turbo = (await owner.req('POST', `/v1/providers/${pid}/models`, { ref: 'wavespeed-ai/z-image/turbo', displayName: 'Turbo' })).body;
+      expect(turbo.uses.map((u: any) => [u.use, u.on])).toEqual([['photo', true], ['outfit', false], ['character', false], ['plate', true]]);
+      expect(turbo.uses.find((u: any) => u.use === 'outfit').why).toBe('It takes no image input, so her look can’t be kept');
+      for (const m of [edit, turbo]) {
+        const r = await owner.req('PATCH', `/v1/providers/models/${m.id}`, { enabled: true, ...(m.price ? {} : { price: { basis: 'per_run', costUsd: 0.02 } }) });
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+      }
+      // Character photos: priced on the custom model (dry run), refused on one whose Character use is off.
+      const fill = await owner.req('POST', `/v1/models/${char.id}/fill-angles`, { imageModel: edit.id, dryRun: true });
+      expect(fill.status, JSON.stringify(fill.body)).toBe(200);
+      expect(fill.body.perShot).toBeCloseTo(0.02, 6);
+      expect((await owner.req('POST', `/v1/models/${char.id}/fill-angles`, { imageModel: turbo.id, dryRun: true })).body.code).toBe('engine_not_allowed');
+      // An outfit set made on it (the mock suite's custom image engine returns stills: no provider call).
+      const o = await owner.req('POST', '/v1/outfits', { modelId: char.id, name: 'Red', mode: 'describe', description: 'a red silk dress', imageModel: edit.id });
+      expect(o.status, JSON.stringify(o.body)).toBe(200);
+      let row: any;
+      for (let i = 0; i < 300; i++) { [row] = await a.ctx.db.select().from(outfits).where(eq(outfits.id, o.body.id)); if (row?.state !== 'generating') break; await new Promise(ok => setTimeout(ok, 20)); }
+      expect(row.state).not.toBe('generating');
+      const made = await a.ctx.db.select().from(generatedImages).where(eq(generatedImages.refId, o.body.id));
+      expect(made.length).toBeGreaterThan(0);
+      expect(made.every(x => x.provider === 'byo' && x.model === edit.id)).toBe(true);
+      expect((await owner.req('POST', '/v1/outfits', { modelId: char.id, name: 'Blue', mode: 'describe', description: 'blue', imageModel: turbo.id })).body.code).toBe('engine_not_allowed');
+      // Photo: on for both; switched off, the Photo tab refuses it.
+      expect((await owner.req('POST', '/v1/suite/photos/estimate', { modelId: char.id, prompt: 'On the pier', count: 1, imageModel: turbo.id })).status).toBe(200);
+      await owner.req('PATCH', `/v1/providers/models/${turbo.id}`, { uses: ['plate'] });
+      expect((await owner.req('POST', '/v1/suite/photos/estimate', { modelId: char.id, prompt: 'On the pier', count: 1, imageModel: turbo.id })).body.code).toBe('engine_not_allowed');
+      expect((await owner.req('GET', '/v1/engines?purpose=plate')).body.engines.map((e: any) => e.model)).toContain(turbo.id);
+      expect((await owner.req('GET', '/v1/engines?purpose=photo')).body.engines.map((e: any) => e.model)).not.toContain(turbo.id);
     });
   });
 });

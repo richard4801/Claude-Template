@@ -128,12 +128,18 @@ describe('Higgsfield live list + Swap on a custom model (fake Higgsfield)', () =
     expect(calls.filter(c => c.url.startsWith('/pricing') || c.url.startsWith('/play/')).length).toBeGreaterThan(0);
   });
   let mid = '';
-  it('added, it needs its video until “Use for Swap” is on; then it runs Swap natively, priced per second', async () => {
+  it('added, Swap is on by itself (it needs a source video, so it can’t make shots); off again, it needs setup', async () => {
     const m = (await owner.req('POST', `/v1/providers/${pid}/models`, { ref: 'acme/motion-x/v1', displayName: 'Motion X' })).body;
     mid = m.id;
-    expect(m).toMatchObject({ status: 'needs_setup', missing: ['video_url'], swap: { on: false, capable: true } });
+    expect(m).toMatchObject({ status: 'ready', missing: [], swap: { on: true, capable: true } });
+    expect(m.uses.map((u: any) => [u.use, u.on, u.capable])).toEqual([['shot', false, false], ['swap', true, true], ['extend', false, false]]);
+    expect(m.uses[0].why).toBe('It needs a source video, so it can’t make shots on its own');
+    const off = (await owner.req('PATCH', `/v1/providers/models/${mid}`, { swap: false })).body;
+    expect(off).toMatchObject({ status: 'needs_setup', missing: ['video_url'], swap: { on: false } });
+    expect(off.setup).toEqual(expect.arrayContaining(['It needs a source video: switch on Swap']));
     expect((await owner.req('PATCH', `/v1/providers/models/${mid}`, { enabled: true })).body.code).toBe('needs_setup');
-    const on = await owner.req('PATCH', `/v1/providers/models/${mid}`, { swap: true, enabled: true });
+    expect((await owner.req('PATCH', `/v1/providers/models/${mid}`, { uses: ['shot'] })).body).toMatchObject({ code: 'not_capable' });
+    const on = await owner.req('PATCH', `/v1/providers/models/${mid}`, { uses: ['swap'], enabled: true });
     expect(on.status, JSON.stringify(on.body)).toBe(200);
     expect(on.body).toMatchObject({ enabled: true, status: 'ready', swap: { on: true } });
     const spec = modelById(mid)!;

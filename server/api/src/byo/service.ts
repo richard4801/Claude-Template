@@ -25,6 +25,8 @@ import { keyFromSecret, keysUnavailable, last4, openKey, sealKey } from './crypt
 import { byoModels, byoProviders } from './schema.js';
 import { memberRules, saveMemberRules } from '../engines/members.js';
 import { labelList, modelLabel } from '../engines/labels.js';
+import { availabilityNote } from './hfCatalog.js';
+import { defaultUses, fitsOf, isUse, usesOf, usesView, useFit, withUses, type Use } from './uses.js';
 
 type ProviderRow = typeof byoProviders.$inferSelect;
 type ModelRow = typeof byoModels.$inferSelect;
@@ -46,6 +48,8 @@ const PatchModelBody = z.object({
   fixedInputs: z.record(z.string().max(80), z.union([z.string().max(2000), z.number(), z.boolean(), z.null()])).optional(),
   /** Use this video model for Swap (owner 2026-11-28): the clip into its video field, her pictures into its image field. */
   swap: z.boolean().optional(),
+  /** The MUSE modes to use this model in (byo/uses.ts); each must be one it can serve. */
+  uses: z.array(z.string().max(20)).max(10).optional(),
 }).strict();
 const parse = <T>(s: z.ZodType<T>, body: unknown): T => {
   const r = s.safeParse(body ?? {});
@@ -61,6 +65,15 @@ export function setupOf(r: Pick<ModelRow, 'analysis' | 'fixedInputs' | 'kind'>) 
   const missing = r.analysis.missing.filter(f => f !== swapVideo && (fixed[f] === undefined || fixed[f] === null || fixed[f] === ''));
   if (!r.kind) missing.unshift('kind');
   return { missing, ready: missing.length === 0 };
+}
+/** Why the model can't be switched on yet, in words (the Settings screen's needs-setup lines). */
+export function setupWhy(r: Pick<ModelRow, 'analysis' | 'fixedInputs' | 'kind' | 'price'>): string[] {
+  const out: string[] = [];
+  for (const f of setupOf(r).missing) out.push(f === 'kind' ? 'Say whether it makes pictures or videos' : f === 'prompt' ? 'It takes no prompt MUSE can fill'
+    : f === r.analysis.map.video ? 'It needs a source video: switch on Swap' : `Give “${f}” a fixed value`);
+  if (!r.price) out.push('Give it a price (per run or per second)');
+  if (r.kind && !usesOf({ analysis: r.analysis, kind: r.kind }).length) out.push('Pick at least one mode to use it for');
+  return out;
 }
 /**
  * Whether a custom model can be used for Swap (owner 2026-11-28): a video model with a video input (video_url,
@@ -202,6 +215,8 @@ export class ByoService {
     return { ref: m.ref, name: m.name, description: m.description, kind: m.analysis.kind, inputs: m.analysis.inputs, missing: s.missing, ready: s.ready, price: m.price,
       availability: m.availability ?? null, availabilityNote: m.availabilityNote ?? null,
       takesVideo: !!m.analysis.map.video, swap: { capable: sw.capable, why: sw.why },
+      // What adding it switches on, and what else it could do (Settings shows these before the owner adds it).
+      uses: usesView({ analysis: withUses(m.analysis, defaultUses({ analysis: m.analysis, kind: m.analysis.kind })), kind: m.analysis.kind }),
       added: added ? { id: added.id, enabled: added.enabled } : null };
   }
   async browse(u: AuthUser, providerId: string, query: unknown) {
@@ -230,7 +245,9 @@ export class ByoService {
     return { id: r.id, providerId: r.providerId, providerKind: (p?.kind ?? null) as ProviderKind | null, ref: r.ref, providerName: r.providerName, displayName: r.displayName,
       label: modelLabel(r.displayName, p?.kind ?? null), kind: r.kind, enabled: r.enabled, members: shown(r.id), status: s.ready ? 'ready' as const : 'needs_setup' as const, missing: s.missing, inputs: r.analysis.inputs,
       fields: r.analysis.fields, fixedInputs: r.fixedInputs, price: r.price, priceScale: r.priceScale,
-      swap: { on: !!r.analysis.useForSwap, ...swapFit(r) }, takesVideo: !!r.analysis.map.video,
+      swap: { on: usesOf(r).includes('swap'), ...swapFit(r) }, takesVideo: !!r.analysis.map.video, uses: usesView(r),
+      availability: r.analysis.availability ?? null, availabilityNote: availabilityNote(r.analysis.availability ?? undefined),
+      setup: setupWhy(r),
       memberPrice: r.price ? { basis: r.price.basis, usd: Math.round(r.price.costUsd * r.priceScale * 10000) / 10000 } : null, createdAt: r.createdAt, updatedAt: r.updatedAt };
   }
   private async modelRow(u: AuthUser, id: string) {
@@ -253,7 +270,9 @@ export class ByoService {
     if (!m) throw notFound('Model on this provider');
     const now = Date.now();
     const row: ModelRow = { id: newId('c'), studioId: u.studioId, providerId: p.id, ref: m.ref, version: m.version, providerName: m.name,
-      displayName: b.displayName ?? m.name.slice(0, 60), kind: m.analysis.kind, enabled: false, members: true, analysis: m.analysis, fixedInputs: {},
+      displayName: b.displayName ?? m.name.slice(0, 60), kind: m.analysis.kind, enabled: false, members: true, fixedInputs: {},
+      // One click (owner 2026-11-28): every use it's clearly made for is on from the start.
+      analysis: { ...withUses(m.analysis, defaultUses({ analysis: m.analysis, kind: m.analysis.kind })), availability: m.availability ?? null },
       price: m.price, priceScale: 1, createdAt: now, updatedAt: now };
     await this.ctx.db.insert(byoModels).values(row);
     return this.modelView(row, p, await this.shown(u.studioId));
@@ -281,16 +300,27 @@ export class ByoService {
       next.fixedInputs = Object.fromEntries(Object.entries({ ...r.fixedInputs, ...b.fixedInputs }).filter(([, v]) => v !== null && v !== ''));
     }
     if (next.kind === 'image' && next.price?.basis === 'per_second') throw badRequest('An image model is priced per run');
-    if (b.swap !== undefined) {
+    if (b.uses !== undefined) {
+      const bad = b.uses.find(u => !isUse(u));
+      if (bad) throw badRequest(`uses: ${bad} isn't a mode a model can be used for`);
+      for (const u of b.uses as Use[]) {
+        const fit = useFit(next, u);
+        if (!fit.capable) throw Object.assign(new ApiError(400, 'not_capable', `Can’t use ${r.displayName} for ${u}: ${fit.why}`), { extra: { use: u, why: fit.why } });
+      }
+      next.analysis = withUses(next.analysis, b.uses as Use[]);
+    }
+    if (b.swap !== undefined) { // the older switch: adds or removes Swap from the uses
       const fit = swapFit(next);
       if (b.swap && !fit.capable) throw new ApiError(400, 'not_swappable', `Can’t use ${r.displayName} for Swap: ${fit.why}`);
-      next.analysis = { ...next.analysis, useForSwap: b.swap };
+      const cur = usesOf(next).filter(u => u !== 'swap');
+      next.analysis = withUses(next.analysis, b.swap ? [...cur, 'swap'] : cur);
     }
     if (b.enabled !== undefined) next.enabled = b.enabled;
     if (next.enabled) {
       const s = setupOf(next);
       if (!s.ready) throw new ApiError(409, 'needs_setup', `Set up ${s.missing.join(', ')} first`, );
       if (!next.price) throw new ApiError(400, 'price_required', 'Give this model a price (per run or per second) before switching it on');
+      if (!usesOf(next).length) throw new ApiError(409, 'needs_setup', 'Pick at least one mode to use this model for');
       if (next.kind === 'video' && !next.analysis.inputs.prompt && !next.analysis.useForSwap) throw new ApiError(409, 'needs_setup', 'This model takes no prompt');
       if (next.analysis.videoRequired && !next.analysis.useForSwap) throw new ApiError(409, 'needs_setup', 'This model needs a source video: switch on “Use for Swap”');
     }
@@ -314,15 +344,19 @@ export class ByoService {
     const a = r.analysis, price = r.price!, perSec = price.basis === 'per_second' ? price.costUsd : 0;
     const resolutions: Resolution[] = (a.inputs.resolutions.length ? a.inputs.resolutions : ['auto']).map(x => ({ id: x, label: x === 'auto' ? 'Auto' : x, shortSide: shortSide(x), perSec }));
     // Swap (owner 2026-11-28): New Swap's edit route: the clip into its video field, her pictures into its image field.
-    const swap = a.useForSwap && swapFit(r).capable;
+    const uses = usesOf(r);
+    const swap = uses.includes('swap') && swapFit(r).capable;
     const d = a.inputs.duration ?? { min: 1, max: 60 };
-    const shots = !a.videoRequired; // a model that needs a source video makes no shots of its own
+    const shots = !a.videoRequired && uses.includes('shot'); // only when Shot is on (a model that needs a source video makes none)
+    const extend = uses.includes('extend') && useFit(r, 'extend').capable;
     return {
       id: r.id, name: r.displayName, provider: 'byo', ref: r.id, adapter: 'byo',
       ...(swap ? { edit: { sourceSeconds: [Math.max(1, d.min), Math.max(d.min, d.max)] as [number, number], maxImages: Math.max(1, a.inputs.referenceImages || (a.map.startImage ? 1 : 0)),
         keepsAudio: false, tested: false, defaultResolution: resolutions[0]!.id, needsCharacter: true, prompt: !!a.map.prompt,
         does: { background: a.map.prompt ? 'prompt' as const : 'no' as const, outfit: a.map.prompt ? 'prompt' as const : 'no' as const, character: 'yes' as const, look: a.map.prompt ? 'prompt' as const : 'no' as const, face: 'no' as const } } } : {}),
       modes: { text: shots && a.inputs.prompt && !a.startRequired, image: shots && a.inputs.startImage, reference: shots && a.inputs.referenceImages > 0 },
+      // Extend by a frame bridge: the clip's last frame as its start image (its first as the end image, when it has one).
+      ...(extend ? { extend: { after: 'frame' as const, ...(a.map.endImage ? { before: 'frame' as const } : {}), sourceSeconds: [0.5, 600] as [number, number] } } : {}),
       frames: { start: a.inputs.startImage, end: a.inputs.endImage, middle: 0, withRefs: a.inputs.startImage && a.inputs.referenceImages > 0 },
       refs: { images: a.inputs.referenceImages, videos: 0, audios: 0 },
       duration: a.inputs.duration ?? { min: 1, max: 60 }, resolutions, aspectRatios: a.inputs.aspectRatios.length ? a.inputs.aspectRatios : AR_ALL,
@@ -362,17 +396,18 @@ export class ByoService {
     return labelList(rows.sort((a, b) => a.createdAt - b.createdAt).map(r => {
       const spec = r.kind === 'video' ? customModelsOf(u.studioId).find(m => m.id === r.id) : undefined;
       const price = { basis: r.price!.basis, usd: Math.round(r.price!.costUsd * r.priceScale * 10000) / 10000 };
-      const base = { id: r.id, name: r.displayName, kind: r.kind as Kind, price,
+      const base = { id: r.id, name: r.displayName, kind: r.kind as Kind, price, uses: usesOf(r),
         inputs: spec ? inputSlotsOf([spec]) : { start: false, end: false, middle: 0, images: Math.min(6, r.analysis.inputs.referenceImages), videos: 0, audio: false, framesWithRefs: false },
         minSeconds: spec?.duration.min ?? null, maxSeconds: spec?.duration.max ?? null, aspectRatios: spec?.aspectRatios ?? r.analysis.inputs.aspectRatios };
       return u.role === 'owner' ? { ...base, members: r.members, provider: r.providerKind } : names ? { ...base, provider: r.providerKind } : base;
     }), { showProviders: u.role === 'owner' || names });
   }
   /** Whether this user may run this custom model now (throws otherwise). */
-  async checkUse(u: AuthUser, id: string, kind: Kind) {
+  async checkUse(u: AuthUser, id: string, kind: Kind, use?: Use) {
     await this.ensure(u.studioId);
     const r = this.usable.get(id);
     if (!r || r.studioId !== u.studioId || r.kind !== kind || (u.role !== 'owner' && !r.members)) throw new ApiError(400, 'engine_unavailable', 'That model isn’t available');
+    if (use && !usesOf(r).includes(use)) throw new ApiError(400, 'engine_not_allowed', `${r.displayName} isn’t switched on for ${use} · turn it on in Settings → Providers`);
     return r;
   }
 
