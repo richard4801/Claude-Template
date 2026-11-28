@@ -25,6 +25,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -103,6 +107,16 @@ fun ProfileScreen() {
     val vm: ProfileViewModel = viewModel { ProfileViewModel(c) }
     val s by vm.state.collectAsState()
     val nav = LocalNav.current
+    // Member privacy: the owner took this model back while it was open: say so and go back.
+    val shownId = androidx.compose.runtime.rememberUpdatedState(s.model?.id)
+    LaunchedEffect(Unit) {
+        c.repo.takenBack.collect { id ->
+            if (id == shownId.value || id == c.drafts.modelId.value) {
+                c.repo.toast(studio.muse.app.data.PrivacyText.TAKEN_BACK)
+                nav.back()
+            }
+        }
+    }
     ProfileContent(
         s,
         ProfileActions(
@@ -110,7 +124,8 @@ fun ProfileScreen() {
             back = { nav.back() }, settings = { nav.tab(Routes.SETTINGS) }, sheet = { nav.go(Routes.CREATE3) },
             lora = { nav.go(Routes.LORA) }, accounts = { nav.go(Routes.ACCOUNTS) },
             enhance = { nav.go(Routes.ENHANCE) },
-            archive = if (c.repo.demo || c.prefs.value.owner) ({ s.model?.let { md -> vm.archive(md) { nav.reset(Routes.HOME) } } }) else null,
+            // Archiving stays the owner's (or her maker's): a member handed a model never sees it.
+            archive = if (c.prefs.value.owner || (s.model?.createdBy != null && s.model?.createdBy == c.repo.state.value.wallet?.userId)) ({ s.model?.let { md -> vm.archive(md) { nav.reset(Routes.HOME) } } }) else null,
         ),
     )
 }
@@ -138,6 +153,9 @@ fun ProfileContent(s: ProfileState, a: ProfileActions) {
             Column(Modifier.padding(start = MuseSpace.gutter, end = MuseSpace.gutter, top = MuseSpace.s4), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 DisplayTitle(model.name)
                 Caption("${if (model.locked) "Identity locked" else "Draft"} · ${model.filled} of 7 shots")
+                // Member privacy (owner): who she's handed to, Share…, and who made her when a member did.
+                var sharing by remember(model.id) { mutableStateOf(false) }
+                ModelSharingRow(model, sharing) { sharing = it }
             }
             Heading("Outfits", Modifier.padding(start = MuseSpace.gutter, end = MuseSpace.gutter, top = MuseSpace.s4)) {
                 // §4: every outfit as a folder (name, date, rename, delete), 8 per page.

@@ -66,6 +66,9 @@ data class Model(
     val archivedAt: Long? = null,
     /** AI suite (build step 2): her default rig, filled into the composer's rows still on Auto when she's @-mentioned ([applyDefaultRig]). */
     val defaultRig: SuiteRig? = null,
+    /** Owner only (member privacy): the members this model is handed to, and who made it (empty / null from older servers). */
+    val memberIds: List<String> = emptyList(),
+    val createdBy: String? = null,
 ) {
     val filled: Int get() = slots.count { it.image != null && !it.busy }
     /** The 6 original sheet images are in (a missing face ¾ is only a warning). */
@@ -683,9 +686,27 @@ data class Member(
     val capPerJob: Double? = null,
     val capPerDay: Double? = null,
     val createdAt: Long = 0,
+    /** The models the owner handed this member (member privacy, 2026-11-28); empty for owners and older servers. */
+    val assignedModels: List<AssignedModel> = emptyList(),
 ) {
     val owner get() = role == "owner"
+    /** The part of the email before the @, for short labels ("Made by maya"). */
+    val shortName get() = email.substringBefore('@').ifBlank { email }
 }
+
+/** A model handed to a member: its id and name (Member.assignedModels). */
+@Serializable
+data class AssignedModel(val id: String, val name: String = "")
+
+/** GET/PUT /v1/models/:id/members: who a model is handed to. */
+@Serializable
+data class ModelMembers(val modelId: String? = null, val userIds: List<String> = emptyList())
+
+@Serializable
+data class ModelIdsBody(val modelIds: List<String>)
+
+@Serializable
+data class UserIdsBody(val userIds: List<String>)
 
 @Serializable
 data class TransferRequest(val toUserId: String, val tokens: Long, val note: String? = null)
@@ -994,6 +1015,8 @@ data class ApiEvent(
     /** "delete": remove the item with [id] (take, job, model, template, post) or the account of [modelId] on [platform]. */
     val op: String? = null,
     val id: String? = null,
+    /** Why a delete happened: "unassigned" when the owner took a model back from this member (member privacy). */
+    val reason: String? = null,
     /** type "take": one new or changed take (a photoshoot still on another device, a status change). */
     val take: Take? = null,
     /** type "template": my view of a template (layers only when it's mine). */
@@ -1139,6 +1162,8 @@ data class Post(
     val createdAt: Long = 0,
     val postedAt: Long? = null,
     val stats: PostStats? = null,
+    /** Who made it (member privacy; null from older servers). */
+    val userId: String? = null,
 ) {
     val scheduled get() = state == "scheduled"
     /** The Posted tab: handed off (stage 1) or posted. */

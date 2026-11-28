@@ -138,7 +138,8 @@ fun feedTools(photo: Boolean): List<String> = if (photo) listOf("photo") else li
 /** First page ([reset]) or the next one. False when the server has no feed (an older server: the recent jobs stand in). */
 suspend fun SuiteStore.loadFeed(photo: Boolean, reset: Boolean = true): Boolean {
     if (!reset && feedCursor == null) return true
-    val q = SuiteFeedQuery(tool = feedTools(photo), status = feedFilter.value.statuses, cursor = if (reset) null else feedCursor, collection = feedCollection.value)
+    val q = SuiteFeedQuery(tool = feedTools(photo), status = feedFilter.value.statuses, cursor = if (reset) null else feedCursor, collection = feedCollection.value,
+        scope = app.repo.scopeQuery(studio.muse.app.data.OwnerScope.Screen.SUITE))
     val page = runCatching { app.repo.api.suiteFeed(q) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull() ?: return false
     feed.value = if (reset) page.items else feed.value.orEmpty().let { have -> have + page.items.filter { i -> have.none { it.id == i.id } } }
     if (reset) queued.value = if (feedCollection.value == null) page.queued else emptyList()

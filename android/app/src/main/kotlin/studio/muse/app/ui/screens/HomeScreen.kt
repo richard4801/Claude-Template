@@ -25,6 +25,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -120,6 +121,7 @@ fun HomeScreen() {
     val s by vm.state.collectAsState()
     val m = muse
     val nav = LocalNav.current
+    val owner = isOwnerNow()
     ScreenBox(bg = m.roles.canvas) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().height(56.dp).padding(start = MuseSpace.gutter, end = MuseSpace.s1), verticalAlignment = Alignment.CenterVertically) {
@@ -137,6 +139,11 @@ fun HomeScreen() {
                 when {
                     s.models.isEmpty() && !s.loaded -> HomeSkeleton()
                     s.models.isEmpty() && s.error != null -> ErrorState("Can't load your models", s.error ?: "", onAction = { vm.retry() })
+                    // Member privacy: a member sees only the models the owner hands them (and their own), so none is normal.
+                    s.models.isEmpty() && !owner -> Column(Modifier.testTag("member_no_models"), verticalArrangement = Arrangement.spacedBy(MuseSpace.s5)) {
+                        EmptyState("No models yet", "The studio owner can share one with you.", "New model", { nav.go(Routes.CREATE1) }, primary = false)
+                        if (s.recent.isNotEmpty()) RecentTakes(s.recent, onLibrary = { nav.tab(Routes.GALLERY) }) { t -> nav.go(Routes.result(t.jobId ?: t.id)) }
+                    }
                     s.models.isEmpty() -> EmptyState(
                         "No models yet", "Create her once: a name and a few photos for the character sheet. Then she's ready for photos and videos.",
                         "New model", { nav.go(Routes.CREATE1) },

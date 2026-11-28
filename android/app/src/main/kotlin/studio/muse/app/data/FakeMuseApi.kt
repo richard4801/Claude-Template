@@ -118,7 +118,59 @@ class FakeMuseApi(
         return AuthResponse("fake-token", User("u1", req.studioName.ifBlank { "My Studio" }, req.email, "owner"))
     }
 
-    override suspend fun listModels() = lock.withLock { models.filter { !it.archived } }
+    override suspend fun listModels() = lock.withLock {
+        val live = models.filter { !it.archived }
+        val asMember = memberView
+        // Member privacy: a member sees the models handed to them and their own; the owner sees who each is handed to.
+        if (asMember != null) live.filter { asMember in handedTo[it.id].orEmpty() || it.createdBy == asMember }
+        else live.map { it.copy(memberIds = handedTo[it.id].orEmpty()) }
+    }
+
+    // ---------------------------------------------------------------- member privacy (demo mode)
+
+    /** Which members each model is handed to (the demo starts with the first model handed to maya). */
+    private val handedTo: MutableMap<String, List<String>> = models.firstOrNull()?.let { mutableMapOf(it.id to listOf("u_maya")) } ?: mutableMapOf()
+    /** Test hook: list models as this member sees them (null: the owner). */
+    @Volatile var memberView: String? = null
+
+    private fun withAssigned(m: Member): Member =
+        m.copy(assignedModels = models.filter { !it.archived && m.id in handedTo[it.id].orEmpty() }.map { AssignedModel(it.id, it.name) })
+
+    override suspend fun setMemberModels(memberId: String, modelIds: List<String>): Member = lock.withLock {
+        if (memberView != null) throw ApiException("owner_only", "Only the studio owner can hand over models")
+        val m = members.firstOrNull { it.id == memberId } ?: throw ApiException("bad_request", "memberId: not a member of this studio")
+        val known = models.map { it.id }.toSet()
+        modelIds.firstOrNull { it !in known }?.let { throw ApiException("bad_request", "modelIds: unknown model $it") }
+        val want = modelIds.toSet()
+        known.forEach { id ->
+            val users = handedTo[id].orEmpty().filter { it != memberId } + (if (id in want) listOf(memberId) else emptyList())
+            if (users.isEmpty()) handedTo.remove(id) else handedTo[id] = users
+        }
+        withAssigned(m)
+    }
+
+    override suspend fun modelMembers(modelId: String): List<String> = lock.withLock {
+        if (models.none { it.id == modelId }) throw ApiException("not_found", "Model not found")
+        handedTo[modelId].orEmpty()
+    }
+
+    override suspend fun setModelMembers(modelId: String, userIds: List<String>): List<String> = lock.withLock {
+        if (memberView != null) throw ApiException("owner_only", "Only the studio owner can hand over models")
+        if (models.none { it.id == modelId }) throw ApiException("not_found", "Model not found")
+        val ids = members.map { it.id }.toSet()
+        userIds.firstOrNull { it !in ids }?.let { throw ApiException("bad_request", "userIds: not a member of this studio: $it") }
+        val list = userIds.distinct()
+        if (list.isEmpty()) handedTo.remove(modelId) else handedTo[modelId] = list
+        list
+    }
+
+    /** Everyone: the demo adds one take a member made, so the maker's name shows. */
+    override suspend fun listJobs(scope: String?): List<Job> {
+        val mine = listJobs()
+        if (OwnerScope.of(scope) != OwnerScope.ALL) return mine
+        val done = mine.firstOrNull { it.done } ?: return mine
+        return (mine + done.copy(id = done.id + "_maya", title = "Rooftop walk", userId = "u_maya", createdAt = done.createdAt - 60_000)).sortedByDescending { it.createdAt }
+    }
 
     override suspend fun createModel(req: CreateModelRequest): Model = lock.withLock {
         val m = Model("m_" + uid(), req.name.ifBlank { "New model" }, req.age.coerceIn(18, 70), req.niche, slots = SampleData.SLOT_SAMPLE.keys.map { SheetSlot(it) })
@@ -1129,7 +1181,7 @@ class FakeMuseApi(
     @Volatile var debugWallet: Wallet? = null
 
     override suspend fun wallet(): Wallet = lock.withLock { debugWallet ?: ownerWallet() }
-    override suspend fun listMembers(): List<Member> = lock.withLock { listOf(Member("u1", "jenne@studio.com", "owner", ownerWallet().tokens, ownerWallet().usd, lastActiveAt = now())) + members }
+    override suspend fun listMembers(): List<Member> = lock.withLock { listOf(Member("u1", "jenne@studio.com", "owner", ownerWallet().tokens, ownerWallet().usd, lastActiveAt = now())) + members.map(::withAssigned) }
 
     private fun member(id: String) = members.firstOrNull { it.id == id }
         ?: if (id == "u1") throw ApiException("bad_request", "The owner's wallet is the studio balance; send credit to members only") else throw ApiException("not_found", "Member not found")

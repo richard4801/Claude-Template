@@ -398,6 +398,19 @@ interface MuseApi {
     /** Queue a shot to run later: checked and priced, nothing held. [req] is the body of POST /v1/suite/shots. */
     suspend fun queueSuiteShot(req: SuiteShotRequest): QueuedShot = throw ApiException("not_found", "This server can't queue shots yet")
     suspend fun suiteQueue(): List<QueuedShot> = emptyList()
+
+    // Member privacy (plans/api.md "Member privacy and handing over models"). The owner's Mine / Everyone sends
+    // `?scope=mine|all` (null sends nothing; members always get their own). Implementations without it list as before.
+    suspend fun listJobs(scope: String?): List<Job> = listJobs()
+    suspend fun listTakes(scope: String?): List<Take> = listTakes()
+    suspend fun listPosts(state: String?, scope: String?): List<Post> = listPosts(state)
+    suspend fun suiteQueue(scope: String?): List<QueuedShot> = suiteQueue()
+    /** Owner: PUT /v1/members/:id/models {modelIds} (replaces the member's list) → the member with assignedModels. */
+    suspend fun setMemberModels(memberId: String, modelIds: List<String>): Member = throw ApiException("unsupported", "This server can't hand models to members yet")
+    /** Owner: GET /v1/models/:id/members → the member ids it's handed to. */
+    suspend fun modelMembers(modelId: String): List<String> = throw ApiException("unsupported", "This server can't hand models to members yet")
+    /** Owner: PUT /v1/models/:id/members {userIds} ([] = nobody) → the ids now. */
+    suspend fun setModelMembers(modelId: String, userIds: List<String>): List<String> = throw ApiException("unsupported", "This server can't hand models to members yet")
     // New Swap (Remix.kt): the model list for these toggles and this clip, and a Library take as the source clip.
     suspend fun suiteRemixModels(req: RemixModelsRequest): RemixModels = throw ApiException("unavailable", "The model list needs the MUSE server")
     suspend fun clipFromTake(takeId: String): Clip = throw ApiException("unavailable", "Picking from the Library needs the MUSE server")

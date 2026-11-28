@@ -353,6 +353,8 @@ fun PostsScreen() {
             CalmTopBar("Posts", onBack = { nav.back() })
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = MuseSpace.gutter, end = MuseSpace.gutter, top = MuseSpace.s2, bottom = 120.dp),
                 verticalArrangement = Arrangement.spacedBy(MuseSpace.s2)) {
+                // Member privacy: the owner's Mine / Everyone (members never see it).
+                item(key = "scope", contentType = "scope") { OwnerScopeSeg(studio.muse.app.data.OwnerScope.Screen.POSTS, Modifier.padding(bottom = MuseSpace.s2)) }
                 item(key = "tabs", contentType = "tabs") {
                     Segmented(listOf("scheduled" to "Scheduled · ${s.scheduled.size}", "posted" to "Posted · ${s.out.size}"), s.tab, vm::tab, Modifier.padding(bottom = MuseSpace.s3))
                 }
@@ -382,6 +384,7 @@ private fun PostRow(p: Post, onClick: () -> Unit) {
         Box(Modifier.size(56.dp, 72.dp).clip(controlShape()).background(m.roles.field)) { RefImage(p.thumb, Modifier.fillMaxSize(), 20) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MuseSpace.s1)) {
             T(studio.muse.app.data.takeDisplayTitle(p.title), m.scale.body.copy(fontWeight = FontWeight.Medium), m.roles.ink, maxLines = 1)
+            madeByText(p.userId, studio.muse.app.data.OwnerScope.Screen.POSTS)?.let { Caption(it, maxLines = 1) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MuseSpace.s1)) {
                 p.platforms.mapNotNull { Platform.of(it) }.forEach { PlatformBadge(it, 18.dp) }
                 Spacer(Modifier.width(MuseSpace.s1))

@@ -288,6 +288,8 @@ data class SuiteFeedQuery(
     val limit: Int? = null,
     /** Only this collection's takes and photos (no pending jobs, no queue). */
     val collection: String? = null,
+    /** Owner only: "mine" (default) or "all" (member privacy's Mine / Everyone); anything else is not sent. */
+    val scope: String? = null,
 ) {
     /** The query parameters, in a fixed order, without empty ones. */
     fun params(): Map<String, String> = buildMap {
@@ -297,6 +299,7 @@ data class SuiteFeedQuery(
         cursor?.takeIf { it.isNotBlank() }?.let { put("cursor", it) }
         limit?.let { put("limit", it.toString()) }
         collection?.takeIf { it.isNotBlank() }?.let { put("collection", it) }
+        scope?.takeIf { it == "mine" || it == "all" }?.let { put("scope", it) }
     }
 
     /** "tool=shot,photo&status=done&limit=30" (unencoded; for logs and tests). */

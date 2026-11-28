@@ -97,6 +97,15 @@ class MuseRepository(
     /** The 5-minute warning before a warm GPU turns itself off (in-app banner and notification). */
     /** Owner-screen events (members, invites, settings) for screens that hold their own lists. */
     private val _live = MutableSharedFlow<ApiEvent>(extraBufferCapacity = 32)
+    /** Member privacy: a model the owner took back from this member (the open model page says so and goes back). */
+    private val _takenBack = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val takenBack: SharedFlow<String> = _takenBack
+    /** Member privacy: the owner's Mine / Everyone per screen (Mine when never set; this session). */
+    private val _scopes = MutableStateFlow<Map<OwnerScope.Screen, OwnerScope>>(emptyMap())
+    val scopes: StateFlow<Map<OwnerScope.Screen, OwnerScope>> = _scopes
+    /** The studio's people, for the owner's "Made by maya" and the hand-over checklists (loaded on demand). */
+    private val _members = MutableStateFlow<List<Member>>(emptyList())
+    val members: StateFlow<List<Member>> = _members
     val live: SharedFlow<ApiEvent> = _live
 
     private val _warmWarnings = MutableSharedFlow<WarmWarning>(extraBufferCapacity = 4)
@@ -200,12 +209,13 @@ class MuseRepository(
             val (models, outfits, jobs, takes, bal, wallet, posts, features) = kotlinx.coroutines.coroutineScope {
                 val models = async { a.listModels() }
                 val outfits = async { a.listOutfits() }
-                val jobs = async { a.listJobs() }
-                val takes = async { a.listTakes() }
+                // Member privacy: the owner's Queue and Library each list Mine or Everyone (members always get their own).
+                val jobs = async { a.listJobs(scopeQuery(OwnerScope.Screen.QUEUE)) }
+                val takes = async { a.listTakes(scopeQuery(OwnerScope.Screen.LIBRARY)) }
                 val bal = async { a.balance() }
                 val wallet = async { runCatching { a.wallet() }.getOrNull() }
                 // LoRAs, accounts and posts are newer endpoints: an older server without them still loads.
-                val posts = async { runCatching { a.listPosts() }.getOrDefault(emptyList()) }
+                val posts = async { runCatching { a.listPosts(null, scopeQuery(OwnerScope.Screen.POSTS)) }.getOrDefault(emptyList()) }
                 val features = async { runCatching { a.studioSettings().features }.getOrNull() }
                 Loaded(models.await(), outfits.await(), jobs.await(), takes.await(), bal.await(), wallet.await(), posts.await(), features.await())
             }
@@ -250,6 +260,8 @@ class MuseRepository(
         val prevWallet = before.wallet
         // gpu events only ever reach the owner who switched Keep add-on engine ready on; never shown to members.
         val apply = if (ev.type == "gpu" && !owner) ev.copy(gpu = null) else ev
+        // Member privacy: the owner took a model back from this member. It leaves (as a delete); an open page says so.
+        ev.takenBackModelId()?.let { _takenBack.tryEmit(it) }
         _state.update { LiveEvents.apply(it, apply, owner) }
         if (ev.type == "outfit") (ev.outfit?.id ?: ev.id)?.let { id -> if (id in _outfitMaking.value) making(id, null) }
         ev.wallet?.let { w -> onWallet(w, prevWallet) }
@@ -316,7 +328,7 @@ class MuseRepository(
     suspend fun <T> attempt(block: suspend MuseApi.() -> T): T? = try {
         api.block()
     } catch (e: ApiException) {
-        if (e.code in ErrorText.SIGN_OUT_CODES) endSession(ErrorText.of(e)) else toast(ErrorText.of(e), routeFor(e.code))
+        if (e.code in ErrorText.SIGN_OUT_CODES) endSession(ErrorText.of(e)) else toast(errorText(e), routeFor(e.code))
         null
     }
 
@@ -324,7 +336,89 @@ class MuseRepository(
     suspend fun <T> attemptInline(block: suspend MuseApi.() -> T): Pair<T?, String?> = try {
         api.block() to null
     } catch (e: ApiException) {
-        null to ErrorText.of(e)
+        null to errorText(e)
+    }
+
+    /** The words for a failure. Member privacy: a member's 404 means it was taken away ("This isn't available to you anymore"). */
+    fun errorText(e: ApiException): String = if (memberGone(e.code)) PrivacyText.NOT_AVAILABLE else ErrorText.of(e)
+    private fun memberGone(code: String) = !isOwner() && code in setOf("not_found", "http_404")
+
+    // ---- Member privacy: Mine / Everyone (owner) and the studio's people
+
+    /** The owner's choice for a screen (Mine when never set). */
+    fun ownerScope(s: OwnerScope.Screen): OwnerScope = _scopes.value[s] ?: OwnerScope.MINE
+    /** What a list asks the server for: the owner's choice; nothing for a member (they always get their own). */
+    fun scopeQuery(s: OwnerScope.Screen): String? = if (isOwner()) ownerScope(s).id else null
+
+    /** Mine / Everyone changed on a screen: that screen's list is read again (and, for Everyone, the makers' names). */
+    fun setOwnerScope(s: OwnerScope.Screen, v: OwnerScope) {
+        if (ownerScope(s) == v) return
+        _scopes.update { it + (s to v) }
+        scope.launch {
+            if (v == OwnerScope.ALL) loadMembers()
+            val a = api
+            when (s) {
+                OwnerScope.Screen.LIBRARY -> runCatching { a.listTakes(v.id) }.onSuccess { t -> _state.update { it.copy(takes = t) } }
+                OwnerScope.Screen.QUEUE -> runCatching { a.listJobs(v.id) }.onSuccess { j -> _state.update { it.copy(jobs = j.sortedByDescending { x -> x.createdAt }) } }
+                OwnerScope.Screen.POSTS -> runCatching { a.listPosts(null, v.id) }.onSuccess { p -> _state.update { it.copy(posts = p) } }
+                OwnerScope.Screen.SUITE -> Unit // the feed reads again on its own (its query carries the choice)
+            }
+        }
+    }
+
+    /** "Made by maya" on an item someone else made, while the owner looks at Everyone (null otherwise). */
+    fun madeBy(userId: String?, on: OwnerScope.Screen): String? =
+        if (!isOwner() || ownerScope(on) != OwnerScope.ALL) null else PrivacyText.madeBy(userId, _state.value.wallet?.userId ?: "u1", _members.value)
+
+    /** The studio's people (owner); quiet on failure. */
+    suspend fun loadMembers(): List<Member> {
+        if (!isOwner()) return emptyList()
+        return runCatching { api.listMembers() }.getOrNull()?.also { _members.value = it } ?: _members.value
+    }
+
+    /** Members → Assign models: one model ticked or unticked for a member. Shown at once; put back with why on failure. */
+    suspend fun setMemberModel(member: Member, modelId: String, on: Boolean): Boolean {
+        val before = _members.value
+        val beforeModels = _state.value.models
+        val cur = before.firstOrNull { it.id == member.id } ?: member
+        val ids = cur.assignedModels.map { it.id }.filter { it != modelId } + (if (on) listOf(modelId) else emptyList())
+        val names = _state.value.models.associate { it.id to it.name }
+        putMember(cur.copy(assignedModels = ids.map { AssignedModel(it, names[it] ?: cur.assignedModels.firstOrNull { a -> a.id == it }?.name.orEmpty()) }))
+        setModelMemberLocally(modelId, member.id, on)
+        return try {
+            putMember(api.setMemberModels(member.id, ids))
+            true
+        } catch (e: ApiException) {
+            _members.value = before
+            _state.update { it.copy(models = beforeModels) }
+            toast("Couldn't change ${member.shortName}'s models · ${errorText(e)}")
+            false
+        }
+    }
+
+    /** A model's Share…: a member ticked or unticked. Shown at once; put back with why on failure. */
+    suspend fun setModelShared(model: Model, userId: String, on: Boolean): Boolean {
+        val beforeModels = _state.value.models
+        val beforeMembers = _members.value
+        val cur = _state.value.model(model.id) ?: model
+        val ids = cur.memberIds.filter { it != userId } + (if (on) listOf(userId) else emptyList())
+        _state.update { s -> s.copy(models = s.models.map { if (it.id == model.id) it.copy(memberIds = ids) else it }) }
+        _members.update { list -> list.map { m -> if (m.id != userId) m else m.copy(assignedModels = m.assignedModels.filter { it.id != model.id } + (if (on) listOf(AssignedModel(model.id, model.name)) else emptyList())) } }
+        return try {
+            val saved = api.setModelMembers(model.id, ids)
+            _state.update { s -> s.copy(models = s.models.map { if (it.id == model.id) it.copy(memberIds = saved) else it }) }
+            true
+        } catch (e: ApiException) {
+            _state.update { it.copy(models = beforeModels) }
+            _members.value = beforeMembers
+            toast("Couldn't change who can use ${model.name} · ${errorText(e)}")
+            false
+        }
+    }
+
+    private fun putMember(m: Member) = _members.update { list -> if (list.any { it.id == m.id }) list.map { if (it.id == m.id) m else it } else list + m }
+    private fun setModelMemberLocally(modelId: String, userId: String, on: Boolean) = _state.update { s ->
+        s.copy(models = s.models.map { if (it.id != modelId) it else it.copy(memberIds = it.memberIds.filter { u -> u != userId } + (if (on) listOf(userId) else emptyList())) })
     }
 
     private fun routeFor(code: String) = when (code) { "insufficient_tokens", "insufficient_balance", "over_user_day_limit" -> "credits"; else -> null }
@@ -474,7 +568,7 @@ class MuseRepository(
 
     /** As [createSuiteShot], with the server's code when it refused (engine_not_allowed gets an "Open Settings" action). */
     suspend fun createSuiteShotCoded(req: SuiteShotRequest): Triple<Job?, String?, String?> {
-        val r = try { Triple(api.createSuiteShot(req), null, null) } catch (e: ApiException) { Triple(null, ErrorText.of(e), e.code) }
+        val r = try { Triple(api.createSuiteShot(req), null, null) } catch (e: ApiException) { Triple(null, errorText(e), e.code) }
         r.first?.let { j -> _state.update { s -> s.copy(jobs = s.jobs.upsert(j) { it.id == j.id }.sortedByDescending { it.createdAt }) }; refreshBalance() }
         return r
     }

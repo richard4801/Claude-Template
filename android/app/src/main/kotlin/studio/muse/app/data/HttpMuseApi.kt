@@ -108,6 +108,13 @@ interface MuseService {
     @POST("v1/takes/{id}/upscale") suspend fun upscale(@Path("id") id: String, @Body r: UpscaleRequest): Job
     @GET("v1/wallet") suspend fun wallet(): Wallet
     @GET("v1/members") suspend fun members(): List<Member>
+    @PUT("v1/members/{id}/models") suspend fun setMemberModels(@Path("id") id: String, @Body r: ModelIdsBody): Member
+    @GET("v1/models/{id}/members") suspend fun modelMembers(@Path("id") id: String): ModelMembers
+    @PUT("v1/models/{id}/members") suspend fun setModelMembers(@Path("id") id: String, @Body r: UserIdsBody): ModelMembers
+    @GET("v1/jobs") suspend fun jobsScoped(@Query("scope") scope: String): List<Job>
+    @GET("v1/takes") suspend fun takesScoped(@Query("scope") scope: String): List<Take>
+    @GET("v1/posts") suspend fun postsScoped(@Query("state") state: String?, @Query("scope") scope: String): List<Post>
+    @GET("v1/suite/queue") suspend fun suiteQueueScoped(@Query("scope") scope: String): List<QueuedShot>
     @PATCH("v1/members/{id}") suspend fun patchMember(@Path("id") id: String, @Body r: JsonObject): Member
     @POST("v1/wallets/transfer") suspend fun transfer(@Body r: TransferRequest): WalletMemberResponse
     @POST("v1/wallets/reclaim") suspend fun reclaim(@Body r: ReclaimRequest): WalletMemberResponse
@@ -502,6 +509,16 @@ class HttpMuseApi(baseUrl: String, private val uploadMode: UploadMode = UploadMo
     override suspend fun addTopUp(req: AddTopUpRequest) = call { addTopUp(req) }
     override suspend fun upscale(takeId: String, size: String, engineModel: String?) = call { upscale(takeId, UpscaleRequest(size, engineModel)) }
     override suspend fun listMembers() = shared("members") { call { members() } }
+    override suspend fun setMemberModels(memberId: String, modelIds: List<String>) =
+        call { setMemberModels(memberId, ModelIdsBody(modelIds)) }.also { reads.invalidate("members", "models") }
+    override suspend fun modelMembers(modelId: String) = call { modelMembers(modelId) }.userIds
+    override suspend fun setModelMembers(modelId: String, userIds: List<String>) =
+        call { setModelMembers(modelId, UserIdsBody(userIds)) }.userIds.also { reads.invalidate("members", "models") }
+    override suspend fun listJobs(scope: String?) = OwnerScope.of(scope)?.let { sc -> shared("jobs?${sc.id}") { call { jobsScoped(sc.id) }.map { it.abs() } } } ?: listJobs()
+    override suspend fun listTakes(scope: String?) = OwnerScope.of(scope)?.let { sc -> shared("takes?${sc.id}") { call { takesScoped(sc.id) }.map { it.abs() } } } ?: listTakes()
+    override suspend fun listPosts(state: String?, scope: String?) =
+        OwnerScope.of(scope)?.let { sc -> shared("posts?$state&${sc.id}") { call { postsScoped(state, sc.id) }.map { it.abs() } } } ?: listPosts(state)
+    override suspend fun suiteQueue(scope: String?) = OwnerScope.of(scope)?.let { sc -> call { suiteQueueScoped(sc.id) } } ?: suiteQueue()
     override suspend fun transfer(req: TransferRequest) = call { transfer(req) }
     override suspend fun reclaim(req: ReclaimRequest) = call { reclaim(req) }
     override suspend fun patchMember(memberId: String, patch: MemberPatch) = call {

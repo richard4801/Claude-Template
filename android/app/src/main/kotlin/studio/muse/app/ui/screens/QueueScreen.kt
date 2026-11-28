@@ -125,6 +125,8 @@ fun QueueScreen() {
             item(key = "head", contentType = "head") {
                 Column(Modifier.padding(bottom = MuseSpace.s4), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     DisplayTitle("Queue")
+                    // Member privacy: the owner's Mine / Everyone (members never see it).
+                    OwnerScopeSeg(studio.muse.app.data.OwnerScope.Screen.QUEUE, Modifier.padding(vertical = MuseSpace.s2))
                     if (!s.empty && s.loaded) Caption(listOfNotNull(s.running.size.takeIf { it > 0 }?.let { "$it rendering" }, "${s.done.size} done").joinToString(" · "))
                 }
             }
@@ -193,6 +195,8 @@ private fun JobRow(vm: QueueViewModel, j: Job) {
         Box(Modifier.size(56.dp, 72.dp).clip(controlShape()).background(m.roles.field)) { RefImage(j.thumb, Modifier.fillMaxSize(), 20) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MuseSpace.s1)) {
             T(j.title, m.scale.body.copy(fontWeight = FontWeight.Medium), m.roles.ink, maxLines = 1)
+            // Everyone (owner): who made someone else's render.
+            madeByText(j.userId, studio.muse.app.data.OwnerScope.Screen.QUEUE)?.let { T(it, m.scale.caption, m.roles.ink2, maxLines = 1) }
             if (j.running) {
                 T(j.statusLine(), m.scale.caption.tabular(), if (j.paused) m.roles.caution else m.roles.ink2, maxLines = 2)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MuseSpace.s2)) {

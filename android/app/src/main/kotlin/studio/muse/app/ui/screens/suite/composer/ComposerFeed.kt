@@ -89,7 +89,11 @@ fun SuiteFeedView(photo: Boolean, wide: Boolean, onOpen: (String) -> Unit, modif
     val collections by store.collections.collectAsState()
     val queued by store.queued.collectAsState()
     LaunchedEffect(Unit) { store.loadCollections() }
-    LaunchedEffect(filter, photo, collection) { older = !store.loadFeed(photo) }
+    // Member privacy: the owner's Mine / Everyone reads the feed again.
+    val feedScope = studio.muse.app.ui.screens.ownerScopeOf(studio.muse.app.data.OwnerScope.Screen.SUITE)
+    val members by c.repo.members.collectAsState()
+    val owner = studio.muse.app.ui.screens.isOwnerNow()
+    LaunchedEffect(filter, photo, collection, feedScope) { older = !store.loadFeed(photo) }
     // The feed's stand-in: the Suite's recent jobs, as cards.
     val shown: List<SuiteFeedItem> = items?.takeIf { !older } ?: st.jobs.filter { it.request.engine == studio.muse.app.data.SuiteRules.ENGINE }.map { j ->
         val t = st.takes.firstOrNull { it.jobId == j.id }
@@ -97,10 +101,11 @@ fun SuiteFeedView(photo: Boolean, wide: Boolean, onOpen: (String) -> Unit, modif
             poster = t?.thumb ?: j.thumb, progress = j.progress, takeId = t?.id, createdAt = j.createdAt)
     }.filter { filter.statuses.isEmpty() || it.status in filter.statuses }
     Column(modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        studio.muse.app.ui.screens.OwnerScopeSeg(studio.muse.app.data.OwnerScope.Screen.SUITE)
         // Library collections: all takes, or one collection's.
         if (collections.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LearnChip("All takes", on = collection == null) { store.feedCollection.value = null }
-            collections.forEach { col -> LearnChip("${col.name} (${col.count})", on = collection == col.id) { store.feedCollection.value = col.id } }
+            collections.forEach { col -> LearnChip("${studio.muse.app.data.PrivacyText.collectionLabel(col, owner, members)} (${col.count})", on = collection == col.id) { store.feedCollection.value = col.id } }
         }
         collections.firstOrNull { it.id == collection && it.canEdit }?.let { col -> CollectionTools(col) }
         LearnSegmented(SuiteFeedFilter.entries.map { it.label }, filter.ordinal, Modifier.fillMaxWidth().widthIn(max = 520.dp)) { store.feedFilter.value = SuiteFeedFilter.entries[it] }

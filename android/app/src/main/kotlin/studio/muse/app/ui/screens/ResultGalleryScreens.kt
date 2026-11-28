@@ -293,6 +293,8 @@ fun GalleryScreen() {
     val fresh = remember { s.fresh }
     LaunchedEffect(Unit) { vm.seen() }
     val list = if (s.tab == "final") s.finals else s.tests
+    val owner = isOwnerNow()
+    val jobs = c.repo.state.collectAsState().value.jobs
     ScreenBox(bg = m.roles.canvas) {
         // Performance: a lazy list (only the rows on screen are composed and their thumbnails loaded), keyed by take.
         val rows = remember(list) { list.chunked(3) }
@@ -305,6 +307,8 @@ fun GalleryScreen() {
                     BarButton("link", "Import from link", { importing = true })
                 }
             }
+            // Member privacy: the owner's Mine / Everyone, on its own line (members never see it).
+            if (owner) item(key = "scope", contentType = "scope") { OwnerScopeSeg(studio.muse.app.data.OwnerScope.Screen.LIBRARY) }
             item(key = "tabs", contentType = "tabs") {
                 Segmented(listOf("tests" to "Tests · ${s.tests.size}", "final" to "Final · ${s.finals.size}"), s.tab, vm::tab, Modifier.padding(bottom = MuseSpace.s2))
             }
@@ -335,7 +339,9 @@ fun GalleryScreen() {
                                 // One caption on a scrim: what it is (duration or Photo), and New for the ones just made.
                                 Box(Modifier.align(Alignment.BottomStart).padding(MuseSpace.s1).clip(RoundedCornerShape(m.radii.chip)).background(Color.Black.copy(alpha = .55f))
                                     .padding(horizontal = 6.dp, vertical = 2.dp)) {
-                                    T((if (isNew) "New · " else "") + t.shownLabel, m.scale.micro.tabular(), Color.White, maxLines = 1)
+                                    // Everyone (owner): someone else's take says who made it instead.
+                                    val maker = madeByText(jobs.firstOrNull { it.id == t.jobId }?.userId, studio.muse.app.data.OwnerScope.Screen.LIBRARY)
+                                    T(if (isNew) "New · " + t.shownLabel else maker ?: t.shownLabel, m.scale.micro.tabular(), Color.White, maxLines = 1)
                                 }
                             }
                         }

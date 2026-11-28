@@ -24,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -246,7 +247,8 @@ fun MembersScreen() {
     val open by vm.memberOpen.collectAsState()
     val nav = LocalNav.current
     val m = muse
-    LaunchedEffect(Unit) { vm.loadMembers() }
+    val c = LocalContainer.current
+    LaunchedEffect(Unit) { vm.loadMembers(); c.repo.loadMembers() }
     ScreenBox(bg = muse.roles.canvas) {
         Column(Modifier.fillMaxSize()) {
             CalmTopBar("Members", onBack = { nav.back() }, right = { BarButton("plus", "Invite someone", { nav.go(Routes.INVITE) }) })
@@ -277,7 +279,26 @@ private fun MemberCard(vm: OwnerViewModel, mem: Member, open: Boolean, s: OwnerS
             }
             Ic(if (open) "check" else "chev", 16.dp, m.roles.ink2)
         }
+        MemberModels(mem)
         if (open) MemberEditor(vm, mem, s)
+    }
+}
+
+/** Member privacy (owner 2026-11-28): the models this member can use, and the checklist that changes it. */
+@Composable
+private fun MemberModels(mem: Member) {
+    val c = LocalContainer.current
+    val people by c.repo.members.collectAsState()
+    val live = people.firstOrNull { it.id == mem.id } ?: mem
+    var assigning by remember(mem.id) { mutableStateOf(false) }
+    val r = muse.roles
+    Column(Modifier.testTag("member_models_${mem.id}"), verticalArrangement = Arrangement.spacedBy(MuseSpace.s1)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MuseSpace.s2)) {
+            Ic("users", 16.dp, r.ink2)
+            T(studio.muse.app.data.PrivacyText.assignedSummary(live), muse.scale.caption, if (live.assignedModels.isEmpty()) r.ink2 else r.ink, Modifier.weight(1f), maxLines = 2)
+        }
+        if (assigning) AssignModelsPanel(live) { assigning = false }
+        else TextAction("Assign models", { assigning = true })
     }
 }
 
