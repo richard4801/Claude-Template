@@ -36,7 +36,9 @@ export type Engine = {
   members?: boolean;
   /** Internal: one of Replicate's popular image models the picker lists for the owner (not a model the owner added). */
   browsed?: boolean;
-  limits: { minSeconds: number | null; maxSeconds: number | null; allowedSeconds: number[] | null; aspectRatios: string[]; resolutions: { id: string; label: string }[]; maxInputSeconds: number | null };
+  limits: { minSeconds: number | null; maxSeconds: number | null; allowedSeconds: number[] | null; aspectRatios: string[]; resolutions: { id: string; label: string }[]; maxInputSeconds: number | null;
+    /** One resolution, no choice (a custom MAGI-2: 1080p): shown, not pickable. */
+    resolutionFixed?: boolean };
   resolution: string | null; price: Price | null; inputs: InputSlots;
   /** Genjutsu: what it keeps from the clip and what it changes (plain words for the picker), and when Auto picks it. */
   keeps?: typeof GENJUTSU_KEEPS; bestFor?: string;
@@ -136,7 +138,7 @@ export class ModelChoice {
     return { model: m.id, name: m.byo?.displayName ?? m.name, kind: 'video', purposes, custom: !!m.byo, provider: provider ?? (m.byo ? m.byo.providerKind : m.provider),
       notice: m.licence.notice ?? null,
       limits: { minSeconds: m.duration.min, maxSeconds: m.duration.max, allowedSeconds: m.duration.allowed ?? null, aspectRatios: m.aspectRatios,
-        resolutions: list.map(r => ({ id: r.id, label: r.label })), maxInputSeconds: m.recast?.sourceSeconds[1] ?? m.extend?.sourceSeconds[1] ?? m.refs.videoSecondsMax ?? null },
+        resolutions: list.map(r => ({ id: r.id, label: r.label })), resolutionFixed: list.length < 2, maxInputSeconds: m.recast?.sourceSeconds[1] ?? m.extend?.sourceSeconds[1] ?? m.refs.videoSecondsMax ?? null },
       resolution: at.id, price: live ? null : perRun != null ? { basis: 'per_run', usd: perRun } : { basis: 'per_second', usd: at.perSec }, inputs: inputSlotsOf([m]),
       ...(rs ? { resolutions: rs } : {}), ...(live ? { livePrice: true } : {}) };
   }

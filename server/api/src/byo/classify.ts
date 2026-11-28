@@ -43,6 +43,8 @@ export type Analysis = {
   uses?: string[];
   /** The provider's availability when it was added ("available", "contact_sales", …), when it says. */
   availability?: string | null;
+  /** The output resolution when the schema has no resolution field but the provider says what it makes (MAGI-2: 1080p). */
+  outputResolution?: string | null;
 };
 
 type Json = Record<string, any>;

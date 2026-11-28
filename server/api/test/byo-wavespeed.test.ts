@@ -13,6 +13,7 @@ import { swapFit } from '../src/byo/service.js';
 import { buildInput } from '../src/suite/inputs.js';
 import { modelById } from '../src/suite/registry.js';
 import { demoModel, makeApp, people, type Client } from './helpers.js';
+import { friendlyName, nameFromRef } from '../src/byo/names.js';
 
 const SECRET = crypto.randomBytes(32).toString('hex');
 const KEY = 'ws-good-key-0123456789abcdef';
@@ -70,6 +71,8 @@ describe('WaveSpeed against a FAKE WaveSpeed', () => {
           return json(200, { code: 200, message: 'success', data: [
             { model_id: R2V, name: R2V, base_price: 0.4, type: 'reference-to-video', description: 'MAGI-2 reference to video',
               api_schema: { api_schemas: [{ type: 'model_run', method: 'POST', api_path: `/api/v3/${R2V}`, request_schema: curated(R2V).request_schema }] } },
+            { model_id: 'bytedance/seedance-2.5/image-to-video', name: 'bytedance/seedance-2.5/image-to-video', base_price: 0.5, type: 'image-to-video', description: 'Seedance',
+              api_schema: { api_schemas: [{ type: 'model_run', request_schema: { type: 'object', required: ['image', 'prompt'], properties: { image: { type: 'string' }, prompt: { type: 'string' } } } }] } },
             { model_id: 'wavespeed-ai/z-image/turbo', name: 'Z-Image Turbo', base_price: 0.005, type: 'text-to-image', description: 'fast images',
               api_schema: { api_schemas: [{ type: 'model_run', request_schema: { type: 'object', required: ['prompt'], properties: { prompt: { type: 'string' }, size: { type: 'string', enum: ['1024*1024'] } } } }] } },
             { model_id: 'wavespeed-ai/qwen-image/edit-plus', name: 'Qwen Image Edit Plus', base_price: 0.02, type: 'image-to-image', description: 'edit with references',
@@ -116,6 +119,10 @@ describe('WaveSpeed against a FAKE WaveSpeed', () => {
     expect(p.models.map(m => m.ref)).toEqual(expect.arrayContaining([R2V, 'wavespeed-ai/z-image/turbo', 'sand-ai/magi-2/text-to-video', 'sand-ai/magi-2/image-to-video']));
     expect(p.models.map(m => m.ref)).not.toContain('some/llm');
     expect(p.models.find(m => m.ref === R2V)!.price).toEqual({ basis: 'per_second', costUsd: 0.08, source: 'provider' });
+    // Listed by its id only: the curated name, else one made from the id.
+    expect(p.models.find(m => m.ref === R2V)!.name).toBe('MAGI-2 · Reference to Video');
+    expect(p.models.find(m => m.ref === 'bytedance/seedance-2.5/image-to-video')!.name).toBe('Seedance 2.5 · Image to Video');
+    expect(p.models.find(m => m.ref === 'wavespeed-ai/z-image/turbo')!.name).toBe('Z-Image Turbo');
     expect(calls.filter(c => c.url === '/api/v3/model/price').map(c => c.body.input.duration).sort()).toEqual(expect.arrayContaining([4, 30]));
     expect((await ad().search(KEY, { q: 'magi', kind: 'video', limit: 20 })).models.every(m => m.ref.startsWith('sand-ai/magi-2/'))).toBe(true);
   });
@@ -174,12 +181,24 @@ describe('WaveSpeed against a FAKE WaveSpeed', () => {
       const m = (await owner.req('POST', `/v1/providers/${pid}/models`, { ref: R2V, displayName: 'MAGI-2' })).body;
       mid = m.id;
       // One click: Shot and Swap are on from the start (it takes words, pictures and a video).
+      expect(m).toMatchObject({ displayName: 'MAGI-2', label: 'MAGI-2 · WaveSpeed' });
+      const plain = (await owner.req('POST', `/v1/providers/${pid}/models`, { ref: 'sand-ai/magi-2/image-to-video' })).body;
+      expect(plain).toMatchObject({ displayName: 'MAGI-2 · Image to Video', label: 'MAGI-2 · Image to Video · WaveSpeed' });
+      // Added before readable names (its display name is just the id): shown readable at read time.
+      await owner.req('PATCH', `/v1/providers/models/${plain.id}`, { displayName: 'sand-ai/magi-2/image-to-video' });
+      expect((await owner.req('GET', '/v1/providers/models')).body.models.find((x: any) => x.id === plain.id)).toMatchObject({ displayName: 'MAGI-2 · Image to Video' });
       expect(m).toMatchObject({ kind: 'video', status: 'ready', takesVideo: true, swap: { on: true, capable: true }, price: { basis: 'per_second', costUsd: 0.08 } });
       expect(m.uses.map((u: any) => [u.use, u.on])).toEqual([['shot', true], ['swap', true], ['extend', false]]);
       const on = await owner.req('PATCH', `/v1/providers/models/${mid}`, { swap: true, enabled: true });
       expect(on.status, JSON.stringify(on.body)).toBe(200);
       const spec = modelById(mid)!;
       expect(spec.camera.refStyle).toBe('at');
+      // No resolution field, but MAGI-2 makes 1080p: the pill and the summary read 1080p (fixed), never "auto".
+      expect(spec.resolutions.map(r => [r.id, r.label])).toEqual([['1080p', '1080p']]);
+      const rm = (await owner.req('POST', '/v1/suite/remix/models', { clipId: 'c_ws', remix: { character: { kind: 'model', modelId: char.id } } })).body;
+      expect(rm.models.find((x: any) => x.model === mid)).toMatchObject({ limits: { resolutions: ['1080p'], resolutionFixed: true }, price: { resolution: '1080p' } });
+      expect((await owner.req('GET', '/v1/engines?purpose=swap')).body.engines.find((e: any) => e.model === mid).limits).toMatchObject({ resolutions: [{ id: '1080p', label: '1080p' }], resolutionFixed: true });
+      expect((await owner.req('GET', '/v1/providers/models')).body.models.find((x: any) => x.id === mid).outputResolution).toBe('1080p');
       expect(spec.modes).toMatchObject({ text: true, reference: true }); // also a shot model
       const est = await owner.req('POST', '/v1/suite/shots/estimate', { mode: 'remix', clipId: 'c_ws', engineModel: mid, remix: { character: { kind: 'model', modelId: char.id } } });
       expect(est.status, JSON.stringify(est.body)).toBe(200);
@@ -229,6 +248,36 @@ describe('WaveSpeed against a FAKE WaveSpeed', () => {
       expect((await owner.req('GET', '/v1/engines?purpose=plate')).body.engines.map((e: any) => e.model)).toContain(turbo.id);
       expect((await owner.req('GET', '/v1/engines?purpose=photo')).body.engines.map((e: any) => e.model)).not.toContain(turbo.id);
     });
+  });
+});
+
+describe('the output resolution of a model with no resolution field', () => {
+  it('curated (MAGI-2 on WaveSpeed: 1080p), else the one resolution the description names, else unknown (Auto)', async () => {
+    const { knownResolution } = await import('../src/byo/presets.js');
+    expect(knownResolution('wavespeed', 'sand-ai/magi-2/reference-to-video')).toBe('1080p');
+    expect(knownResolution('wavespeed', 'acme/x/text-to-video', 'Generates 720p videos with sound.')).toBe('720p');
+    expect(knownResolution('wavespeed', 'acme/x/text-to-video', 'From 480p up to 1080p.')).toBeNull(); // two named: not reliable
+    expect(knownResolution('muapi', 'whatever', null)).toBeNull();
+  });
+});
+
+describe('readable names for models a provider names by their id', () => {
+  it('the model part prettified with known casing, then the task in title case; the owner part left out', () => {
+    expect(nameFromRef('sand-ai/magi-2/reference-to-video')).toBe('MAGI-2 · Reference to Video');
+    expect(nameFromRef('bytedance/seedance-2.5/image-to-video')).toBe('Seedance 2.5 · Image to Video');
+    expect(nameFromRef('kwaivgi/kling-v2.6/pro/text-to-video')).toBe('Kling v2.6 Pro · Text to Video');
+    expect(nameFromRef('lightricks/ltx-2.3/image-to-video')).toBe('LTX 2.3 · Image to Video');
+    expect(nameFromRef('google/veo-3.1-lite/text-to-video')).toBe('Veo 3.1 Lite · Text to Video');
+    expect(nameFromRef('alibaba/wan-2.7/video-edit')).toBe('Wan 2.7 · Video Edit');
+    expect(nameFromRef('wavespeed-ai/flux-dev')).toBe('FLUX Dev');
+    expect(nameFromRef('minimax/hailuo-02')).toBe('Hailuo 02');
+  });
+  it('a real name is kept (also a bare one like Replicate’s); an empty one, or the whole id again, is replaced', () => {
+    expect(friendlyName('wavespeed-ai/z-image/turbo', 'Z-Image Turbo')).toBe('Z-Image Turbo');
+    expect(friendlyName('sand-ai/magi-2/reference-to-video', 'sand-ai/magi-2/reference-to-video')).toBe('MAGI-2 · Reference to Video');
+    expect(friendlyName('sand-ai/magi-2/reference-to-video', ' ')).toBe('MAGI-2 · Reference to Video');
+    expect(friendlyName('acme/odd-1', 'odd-1')).toBe('odd-1');
+    expect(friendlyName('acme/thing/text-to-image', 'acme/thing/text-to-image')).toBe('Thing · Text to Image');
   });
 });
 

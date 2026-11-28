@@ -592,7 +592,8 @@ export class SuiteService {
         ...(down.has(m.provider) && !unavailable ? { warning: `${providerLabel(m.provider)} refused a run in the last 30 minutes (out of credit, busy or down): it may refuse again` } : {}),
         unavailable, tested: e?.tested ?? true, auto: m.id === autoId,
         ...(m.id === autoId && auto && !('error' in auto) ? { why: words(auto.why ?? '') } : {}),
-        limits: { minSeconds: minS, maxSeconds: maxS, resolutions: m.resolutions.map(z => z.id), maxImages: pictureRoom(m, route), keepsAudio: keeps,
+        // resolutionFixed: the model makes one resolution and takes no choice (a custom MAGI-2: 1080p): the pill reads it, greyed.
+        limits: { minSeconds: minS, maxSeconds: maxS, resolutions: m.resolutions.map(z => z.id), resolutionFixed: m.resolutions.length < 2, maxImages: pictureRoom(m, route), keepsAudio: keeps,
           soundNote: keeps ? 'keeps the clip’s sound' : 'MUSE puts the clip’s sound back' },
         price: { resolution: res.id, perSec, ...(seconds != null ? { seconds, trimNeeded: span!.needed, ...(perSec != null ? { usd: round4(perSec * billedSeconds(m, route === 'edit' ? Math.max(seconds, minS) : seconds, { videoInput: videoIn, guideSeconds: used ?? seconds }) + (m.byo ? m.byo.perRunUsd * scale : 0)) } : {}) } : {}),
           inputBilled: m.livePrice ? 'priced live by the provider when you pick it' : m.id === 'genjutsu-light' ? 'the clip’s seconds are billed too (in the rate)' : videoIn && res.perSecWithVideo != null ? 'the clip is priced into the rate' : 'only the new video is billed' },

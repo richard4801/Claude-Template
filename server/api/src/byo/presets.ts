@@ -16,7 +16,9 @@ import type { RefStyle } from '../suite/registry.js';
 export type ProviderKind = 'replicate' | 'fal' | 'muapi' | 'higgsfield' | 'wavespeed';
 
 /** A request schema as the generic engine fills it in when a model list can't be read (or doesn't list the model). */
-export type CuratedModel = { id: string; name: string; type: string; description: string; perSecUsd?: number; perRunUsd?: number; schema: Record<string, any> };
+export type CuratedModel = { id: string; name: string; type: string; description: string; perSecUsd?: number; perRunUsd?: number;
+  /** What it makes when its schema has no resolution field (MAGI-2: always 1080p). */
+  resolution?: string; schema: Record<string, any> };
 
 /** The common async REST shape, as data. Paths are relative to the kind's base URL; `{ref}` / `{id}` are filled in. */
 export type GenericSpec = {
@@ -91,13 +93,13 @@ export const WAVESPEED: ProviderPreset = {
       keyRe: /api[ _-]?key|unauthori[sz]ed|invalid (access )?key/i, roleRe: /role|member|permission/i },
     refStyle: 'at',
     curated: [
-      { id: 'sand-ai/magi-2/text-to-video', name: 'MAGI-2 · Text to video', type: 'text-to-video', perSecUsd: 0.08, description: 'Sand AI MAGI-2: 1080p video with sound from text.',
+      { id: 'sand-ai/magi-2/text-to-video', name: 'MAGI-2 · Text to Video', type: 'text-to-video', perSecUsd: 0.08, resolution: '1080p', description: 'Sand AI MAGI-2: 1080p video with sound from text.',
         schema: { type: 'object', required: ['prompt'], properties: { prompt: { type: 'string', maxLength: 15000 },
           aspect_ratio: { type: 'string', enum: MAGI_ASPECTS, default: '16:9' }, duration: { type: 'integer', enum: WS_DURATIONS, default: 5 }, generate_audio: { type: 'boolean', default: true } } } },
-      { id: 'sand-ai/magi-2/image-to-video', name: 'MAGI-2 · Image to video', type: 'image-to-video', perSecUsd: 0.08, description: 'Sand AI MAGI-2: a first (and last) frame to 1080p video with sound.',
+      { id: 'sand-ai/magi-2/image-to-video', name: 'MAGI-2 · Image to Video', type: 'image-to-video', perSecUsd: 0.08, resolution: '1080p', description: 'Sand AI MAGI-2: a first (and last) frame to 1080p video with sound.',
         schema: { type: 'object', required: ['image', 'prompt'], properties: { image: { type: 'string' }, prompt: { type: 'string', maxLength: 15000 }, last_image: { type: 'string' },
           aspect_ratio: { type: 'string', enum: ['16:9', '9:16', '1:1', '4:3', '3:4'] }, duration: { type: 'integer', enum: WS_DURATIONS, default: 5 }, generate_audio: { type: 'boolean', default: true } } } },
-      { id: 'sand-ai/magi-2/reference-to-video', name: 'MAGI-2 · Reference to video', type: 'reference-to-video', perSecUsd: 0.08,
+      { id: 'sand-ai/magi-2/reference-to-video', name: 'MAGI-2 · Reference to Video', type: 'reference-to-video', perSecUsd: 0.08, resolution: '1080p',
         description: 'Sand AI MAGI-2: 1080p video with sound from reference images (≤ 10), videos (≤ 5, 30 s together) and audio (≤ 5). Name them @image_1, @video_1 in the prompt.',
         schema: { type: 'object', required: ['prompt'], properties: { prompt: { type: 'string', maxLength: 15000 },
           images: { type: 'array', items: { type: 'string' }, maxItems: 10 }, videos: { type: 'array', items: { type: 'string' }, maxItems: 5 }, audios: { type: 'array', items: { type: 'string' }, maxItems: 5 },
@@ -119,3 +121,14 @@ export const PRESETS: Record<ProviderKind, ProviderPreset> = {
   wavespeed: WAVESPEED,
 };
 export const KINDS = Object.keys(PRESETS) as ProviderKind[];
+
+/**
+ * The output resolution of a model whose schema has no resolution field: its curated entry, else what the provider's
+ * own description says when it names exactly one (e.g. "generates 1080p videos"), else null (shown as Auto).
+ */
+export function knownResolution(kind: string | null | undefined, ref: string, description?: string | null): string | null {
+  const c = kind && kind in PRESETS ? PRESETS[kind as ProviderKind].generic?.curated.find(x => x.id === ref) : undefined;
+  if (c?.resolution) return c.resolution;
+  const found = new Set([...(description ?? '').matchAll(/\b(2160p|1440p|1080p|720p|480p|4k|2k)\b/gi)].map(m => m[1]!.toLowerCase()));
+  return found.size === 1 ? [...found][0]!.replace(/^4k$/, '4K').replace(/^2k$/, '2K') : null;
+}
