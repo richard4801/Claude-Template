@@ -169,7 +169,7 @@ class ProvidersApiTest {
 
     /** The demo shows every state: MAGI-2 added for Swap in one call, a use it can't serve refused with why, a
      *  sales-access badge, and a model that needs setting up (added, but it can't be switched on). */
-    @Test fun demoWaveSpeedMagiUseForAndStates() = runBlocking {
+    @Test fun demoWaveSpeedMagiUseForAndStates() = runBlocking<Unit> {
         assertNotNull(api.kinds().firstOrNull { it.kind == "wavespeed" && it.keyUrl == "https://wavespeed.ai/accesskey" })
         val p = api.add(NewProvider("wavespeed", "ws_live_1234567890abcdef"))
         assertEquals("…cdef", p.keyLast4)
@@ -201,7 +201,7 @@ class ProvidersApiTest {
         assertEquals("Clip swap · WaveSpeed", renamed.shownName)
     }
 
-    @Test fun keysAreCheckedAndOnlyTheLastFourKept() = runBlocking {
+    @Test fun keysAreCheckedAndOnlyTheLastFourKept() = runBlocking<Unit> {
         val before = api.providers().providers.size
         expectCode("invalid_key") { runBlocking { api.add(NewProvider("fal", "short")) } }
         assertEquals("nothing stored", before, api.providers().providers.size)
@@ -216,7 +216,7 @@ class ProvidersApiTest {
     }
 
     /** Higgsfield: the server already has its account, so it connects with no key pasted. */
-    @Test fun serverKeyProviderConnectsWithoutAKey() = runBlocking {
+    @Test fun serverKeyProviderConnectsWithoutAKey() = runBlocking<Unit> {
         assertTrue(api.kinds().first { it.kind == "higgsfield" }.serverKey)
         val p = api.add(NewProvider("higgsfield"))
         assertTrue(p.serverKey)
@@ -225,14 +225,14 @@ class ProvidersApiTest {
         expectCode("invalid_key") { runBlocking { api.add(NewProvider("muapi")) } }
     }
 
-    @Test fun keysNotReadyRefusesAdding() = runBlocking {
+    @Test fun keysNotReadyRefusesAdding() = runBlocking<Unit> {
         val off = FakeProvidersApi({ 1L }, keysReady = false)
         assertFalse(off.providers().keysReady)
         expectCode("provider_keys_unavailable") { runBlocking { off.add(NewProvider("replicate", "r8_abcdefghWXYZ")) } }
     }
 
     /** The demo starts with Replicate and WaveSpeed connected: FLUX for photos, MAGI-2 for Swap, Hunyuan needing setup. */
-    @Test fun demoStartsWithEveryModelState() = runBlocking {
+    @Test fun demoStartsWithEveryModelState() = runBlocking<Unit> {
         val ms = api.models()
         assertEquals(listOf("Photo, Background plates", "Swap", ""), ms.map { ProviderUse.summary(it.uses) })
         assertEquals(listOf(true, true, false), ms.map { it.enabled })
