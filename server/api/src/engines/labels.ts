@@ -7,7 +7,7 @@
 
 /** The provider company's name as people see it. */
 const PROVIDERS: Record<string, string> = {
-  replicate: 'Replicate', fal: 'fal', higgsfield: 'Higgsfield', muapi: 'Muapi', runpod: 'MUSE', byo: 'Custom', assemblyai: 'AssemblyAI', mock: 'Test',
+  replicate: 'Replicate', fal: 'fal', higgsfield: 'Higgsfield', muapi: 'Muapi', wavespeed: 'WaveSpeed', runpod: 'MUSE', byo: 'Custom', assemblyai: 'AssemblyAI', mock: 'Test',
 };
 export const providerLabel = (p: string): string => p.includes('+') ? p.split('+').map(providerLabel).join(' + ')
   : PROVIDERS[p] ?? (p ? p.charAt(0).toUpperCase() + p.slice(1) : p);

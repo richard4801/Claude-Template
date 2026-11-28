@@ -80,7 +80,7 @@ const NAMES: Record<Exclude<Role, 'referenceImages' | 'video'>, string[]> = {
   width: ['width'],
   height: ['height'],
 };
-const VIDEO_NAMES = ['video_url', 'video_urls', 'reference_video_urls', 'reference_videos', 'reference_video', 'reference_video_url', 'source_video', 'source_video_url',
+const VIDEO_NAMES = ['video_url', 'video_urls', 'videos', 'reference_video_urls', 'reference_videos', 'reference_video', 'reference_video_url', 'source_video', 'source_video_url',
   'input_video', 'input_video_url', 'base_video', 'motion_video_url', 'driving_video', 'video'];
 const REF_NAMES = ['reference_images', 'reference_image_urls', 'image_urls', 'input_images', 'images', 'image_input', 'ref_images', 'reference_image', 'ref_image', 'subject_reference', 'images_list'];
 

@@ -3,6 +3,7 @@
 // the owner's key. Everything happens server-side; keys go only into the auth header (Authorization, or Muapi's x-api-key)
 // of calls to the provider's own host and never into an error message or a log line. To add a provider (e.g. an
 // OpenAI-compatible image endpoint), implement ProviderAdapter and add it to KINDS and adapters().
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,14 +12,14 @@ import { analyse, type Analysis, type Kind } from './classify.js';
 import { note } from '../lib/failure.js';
 import { availabilityNote, HfLiveCatalog, type HfLiveEntry, type HfLiveOpts } from './hfCatalog.js';
 
-export type ProviderKind = 'replicate' | 'fal' | 'muapi' | 'higgsfield';
+export type ProviderKind = 'replicate' | 'fal' | 'muapi' | 'higgsfield' | 'wavespeed';
 export type Price = { basis: 'per_run' | 'per_second'; costUsd: number; source: 'provider' | 'owner' };
 export type RawModel = { ref: string; version: string | null; name: string; description: string | null; analysis: Analysis; price: Price | null;
   /** Higgsfield's live list: "available", "contact_sales", …, and the words for the owner (null = available). */
   availability?: string | null; availabilityNote?: string | null };
 export type Page = { models: RawModel[]; nextCursor: string | null };
 export type RunStatus = { status: 'running' | 'succeeded' | 'failed' | 'canceled'; url?: string; error?: ReplicateError };
-export type Urls = { replicate: string; falPlatform: string; falQueue: string; muapi: string; higgsfield: string;
+export type Urls = { replicate: string; falPlatform: string; falQueue: string; muapi: string; higgsfield: string; wavespeed: string;
   /** Higgsfield's live model list (public pages; null = the static catalog only). Read once, when the adapters are made. */
   higgsfieldLive?: Omit<HfLiveOpts, 'fetchFn'> | null };
 
@@ -691,8 +692,197 @@ export class HiggsfieldAdapter implements ProviderAdapter {
   }
 }
 
-export const KINDS = ['replicate', 'fal', 'muapi', 'higgsfield'] as const satisfies readonly ProviderKind[];
+// ------------------------------------------------------------------------------------------------------------ WaveSpeed
+// https://wavespeed.ai/docs (read 2026-11-28; owner: MAGI-2 pay-as-you-go, Higgsfield's MAGI-2 is enterprise-only).
+// Auth `Authorization: Bearer <key>` on api.wavespeed.ai only. Every answer is an envelope {code, message, data}.
+//   GET  /api/v3/balance                        → data.balance (USD): the free key check.
+//   GET  /api/v3/models                         → data[]: model_id, name, base_price, type ("text-to-video"…), description,
+//                                                  api_schema.api_schemas[{type: "model_run", request_schema}] (keyed).
+//   POST /api/v3/model/price {model_id, input}  → data.discounted_price (USD payable for that input): the free quote.
+//   POST /api/v3/{model-id} {inputs}            → data.id, data.urls.get
+//   GET  /api/v3/predictions/{id}/result        → data.status created | processing | completed | failed | cancelled |
+//                                                  timeout | deleted; data.outputs[] (URLs); data.code / data.error.
+// Error codes (docs/error-codes): 1200 content moderation, 1400/1401 bad parameters, 1402 media not reachable, 1403
+// failed, 1407 insufficient credits, 5000/5003/5004 server; HTTP 401 bad key, 403 a key whose role can't run models (or
+// an IP restriction), 429 busy. WaveSpeed has no cancel call: a started run finishes (and is billed).
+const WS_TYPES: Record<string, Kind> = { 'text-to-video': 'video', 'image-to-video': 'video', 'video-to-video': 'video', 'reference-to-video': 'video',
+  'text-to-image': 'image', 'image-to-image': 'image' };
+const WS_KEY_RE = /api[ _-]?key|unauthori[sz]ed|invalid (access )?key/i;
+const WS_CREDIT_RE = /insufficient[ _](credits?|balance|funds)|not enough (credits?|balance)|top[ -]?up|recharge/i;
+/** Media fields WaveSpeed types as plain strings / string lists: marked as URIs so classify.ts reads them. */
+const WS_MEDIA = /^(images?|last_image|first_image|start_image|end_image|videos?|audios?|reference_(images?|videos?)|.*_(image|video|audio)s?(_urls?)?)$/;
+/**
+ * The MAGI-2 endpoints, as WaveSpeed documents them (wavespeed.ai/models/sand-ai/magi-2/<mode>/llms.txt, read
+ * 2026-11-28): the fallback when the model list can't be read. $0.08 per second (5 s $0.40, 30 s $2.40; references,
+ * aspect and sound don't change it).
+ */
+const WS_DURATIONS = Array.from({ length: 27 }, (_, i) => i + 4);
+export const WAVESPEED_CURATED: { model_id: string; name: string; type: string; description: string; perSecUsd: number; request_schema: Record<string, any> }[] = [
+  { model_id: 'sand-ai/magi-2/text-to-video', name: 'MAGI-2 · Text to video', type: 'text-to-video', perSecUsd: 0.08, description: 'Sand AI MAGI-2: 1080p video with sound from text.',
+    request_schema: { type: 'object', required: ['prompt'], properties: { prompt: { type: 'string', maxLength: 15000 },
+      aspect_ratio: { type: 'string', enum: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'], default: '16:9' },
+      duration: { type: 'integer', enum: WS_DURATIONS, default: 5 }, generate_audio: { type: 'boolean', default: true } } } },
+  { model_id: 'sand-ai/magi-2/image-to-video', name: 'MAGI-2 · Image to video', type: 'image-to-video', perSecUsd: 0.08, description: 'Sand AI MAGI-2: a first (and last) frame to 1080p video with sound.',
+    request_schema: { type: 'object', required: ['image', 'prompt'], properties: { image: { type: 'string' }, prompt: { type: 'string', maxLength: 15000 }, last_image: { type: 'string' },
+      aspect_ratio: { type: 'string', enum: ['16:9', '9:16', '1:1', '4:3', '3:4'] },
+      duration: { type: 'integer', enum: WS_DURATIONS, default: 5 }, generate_audio: { type: 'boolean', default: true } } } },
+  { model_id: 'sand-ai/magi-2/reference-to-video', name: 'MAGI-2 · Reference to video', type: 'reference-to-video', perSecUsd: 0.08,
+    description: 'Sand AI MAGI-2: 1080p video with sound from reference images (≤ 10), videos (≤ 5, 30 s together) and audio (≤ 5). Name them @image_1, @video_1 in the prompt.',
+    request_schema: { type: 'object', required: ['prompt'], properties: { prompt: { type: 'string', maxLength: 15000 },
+      images: { type: 'array', items: { type: 'string' }, maxItems: 10 }, videos: { type: 'array', items: { type: 'string' }, maxItems: 5 },
+      audios: { type: 'array', items: { type: 'string' }, maxItems: 5 },
+      aspect_ratio: { type: 'string', enum: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'], default: '16:9' },
+      duration: { type: 'integer', enum: WS_DURATIONS, default: 5 }, generate_audio: { type: 'boolean', default: true } } } },
+];
+
+/** A WaveSpeed request schema as JSON Schema for classify.ts: its media strings and lists marked as URIs. */
+export function wavespeedSchema(raw: any): { type: 'object'; properties: Record<string, any>; required: string[] } {
+  const props: Record<string, any> = {};
+  for (const [n, v0] of Object.entries((raw?.properties ?? {}) as Record<string, any>)) {
+    if (!v0 || typeof v0 !== 'object') continue;
+    const v: Record<string, any> = { ...v0 };
+    if (WS_MEDIA.test(n) && v.type === 'string' && !Array.isArray(v.enum)) v.format ??= 'uri';
+    if (WS_MEDIA.test(n) && v.type === 'array') v.items = { type: 'string', ...(v.items ?? {}), format: v.items?.format ?? 'uri' };
+    props[n] = v;
+  }
+  return { type: 'object', properties: props, required: Array.isArray(raw?.required) ? raw.required.filter((x: unknown) => typeof x === 'string') : [] };
+}
+
+/** A WaveSpeed refusal (HTTP status, its envelope code and words) as the suite's error kinds, said plainly. */
+export function wavespeedError(status: number, text: string) {
+  return note(wavespeedError0(status, text), { detail: text, stage: 'submit', provider: 'wavespeed' });
+}
+function wavespeedError0(status: number, text: string) {
+  let code = 0, msg = text.slice(0, 500);
+  try { const j = JSON.parse(text) as { code?: unknown; message?: unknown; error?: unknown }; code = Number(j.code) || 0; msg = String(j.message ?? j.error ?? msg).slice(0, 300); } catch { /* plain text */ }
+  if (status === 401 || (status === 403 && WS_KEY_RE.test(msg) && !/role|member|permission/i.test(msg))) return new ReplicateError("WaveSpeed refused the studio's key", 'unavailable', status);
+  if (status === 403) return new ReplicateError(`WaveSpeed won't run models with this key (${msg.replace(/https?:\/\/\S+/g, '').trim()})`, 'unavailable', status);
+  if (status === 402 || code === 1407 || CREDIT_RE.test(msg) || WS_CREDIT_RE.test(msg)) return new ReplicateError('WaveSpeed is out of credit', 'out_of_credit', status);
+  if (code === 1200 || SAFETY_RE.test(msg)) return new ReplicateError(`WaveSpeed's content check refused the request (${msg})`, 'refused', status);
+  if (status === 429) return new ReplicateError('WaveSpeed is busy', 'rate_limited', 429);
+  if (status >= 500 || code === 5000 || code === 5003) return new ReplicateError(`WaveSpeed is having trouble (${status})`, 'unavailable', status);
+  return new ReplicateError(`WaveSpeed rejected the request (${status}: ${msg})`, 'failed', status);
+}
+
+export class WaveSpeedAdapter implements ProviderAdapter {
+  kind = 'wavespeed' as const;
+  label = 'WaveSpeed';
+  keyHint = 'An API key from wavespeed.ai → Access Keys (made by an Owner, Admin or Developer)';
+  keyUrl = 'https://wavespeed.ai/accesskey';
+  private lists = new Map<string, { at: number; models: any[] }>();
+  private details = new Map<string, { at: number; value: RawModel | null }>();
+  constructor(private base: () => string, private f: Fetch = fetch) {}
+  validRef(ref: string) { return validRef(ref) && ref.split('/').length <= 6; }
+  /** The key goes only here, to WaveSpeed's own API host. */
+  private h(key: string) { return { authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json' }; }
+  private listKey(key: string) { return crypto.createHash('sha256').update(key).digest('hex').slice(0, 16); }
+
+  /** GET /balance: free and read-only. 401 is a bad key; 403 a key whose role can't be used here. */
+  async validate(key: string) {
+    const r = await call(this.f, 'wavespeed', `${trim(this.base())}/balance`, { headers: this.h(key) });
+    if (r.status === 401 || r.status === 403) return 'invalid' as const;
+    if (!r.ok) throw new ProviderUnreachable('wavespeed', String(r.status));
+    return 'ok' as const;
+  }
+
+  /** The account's model list (keyed; cached 10 min per key), image and video generators only; the curated MAGI-2 when it can't be read. */
+  private async catalog(key: string): Promise<any[]> {
+    const k = this.listKey(key), hit = this.lists.get(k);
+    if (hit && Date.now() - hit.at < MUAPI_TTL) return hit.models;
+    const r = await call(this.f, 'wavespeed', `${trim(this.base())}/models`, { headers: this.h(key) }).catch(() => null);
+    const b = r?.ok ? (await r.json().catch(() => ({}))) as { data?: any[] } : {};
+    const live = (Array.isArray(b.data) ? b.data : []).filter((m: any) => typeof m?.model_id === 'string' && this.validRef(m.model_id) && WS_TYPES[String(m.type ?? '').toLowerCase()]);
+    const named = new Set(live.map((m: any) => m.model_id));
+    const models = [...live, ...WAVESPEED_CURATED.filter(c => !named.has(c.model_id))];
+    // A list that couldn't be read is retried after 30 s.
+    this.lists.set(k, { at: live.length ? Date.now() : Date.now() - MUAPI_TTL + 30_000, models });
+    return models;
+  }
+
+  /** One quote for this account: what WaveSpeed would charge for exactly this input (discount applied), or null. */
+  private async quote(key: string, ref: string, input: Record<string, unknown>): Promise<number | null> {
+    const r = await call(this.f, 'wavespeed', `${trim(this.base())}/model/price`, { method: 'POST', headers: this.h(key), body: JSON.stringify({ model_id: ref, input }) }).catch(() => null);
+    if (!r?.ok) return null;
+    const b = (await r.json().catch(() => ({}))) as { code?: unknown; data?: { discounted_price?: unknown; price?: unknown; currency?: unknown } };
+    if (b.code !== undefined && Number(b.code) !== 200) return null;
+    const c = Number(b.data?.discounted_price ?? b.data?.price);
+    return (b.data?.currency && String(b.data.currency).toUpperCase() !== 'USD') || !Number.isFinite(c) || c < 0 ? null : c;
+  }
+
+  private async detail(key: string, m: any): Promise<RawModel> {
+    const hit = this.details.get(m.model_id);
+    if (hit?.value && Date.now() - hit.at < MUAPI_TTL) return hit.value;
+    const kind = WS_TYPES[String(m.type ?? '').toLowerCase()] ?? null;
+    const run = (m.api_schema?.api_schemas as any[] | undefined)?.find(s => s?.type === 'model_run')?.request_schema ?? m.request_schema ?? {};
+    const analysis = analyse({}, wavespeedSchema(run), { category: kind ? `x-to-${kind}` : String(m.type ?? ''), text: `${m.name ?? ''} ${m.description ?? ''}` });
+    if (!analysis.kind) analysis.kind = kind;
+    const known = WAVESPEED_CURATED.find(c => c.model_id === m.model_id);
+    const quoted = await dearestPrice(analysis, { prompt: 'x' }, body => this.quote(key, m.model_id, body));
+    const price: Price | null = quoted ?? (known ? { basis: 'per_second', costUsd: known.perSecUsd, source: 'provider' } : null);
+    const value: RawModel = { ref: m.model_id, version: null, name: String(m.name ?? m.model_id).slice(0, 120), description: m.description ?? null, analysis, price };
+    this.details.set(m.model_id, { at: price ? Date.now() : Date.now() - MUAPI_TTL + 30_000, value });
+    if (this.details.size > 500) this.details.delete(this.details.keys().next().value!);
+    return value;
+  }
+
+  async model(key: string, ref: string) {
+    if (!this.validRef(ref)) return null;
+    const m = (await this.catalog(key)).find(x => x.model_id === ref);
+    return m ? this.detail(key, m) : null;
+  }
+
+  /** The list filtered here (every word, in the id, name, type or description). */
+  async search(key: string, o: { q?: string; kind?: Kind; cursor?: string | null; limit: number }) {
+    const off = Math.max(0, Number(o.cursor) || 0);
+    const words = (o.q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+    const all = (await this.catalog(key)).filter(m => (!o.kind || WS_TYPES[String(m.type).toLowerCase()] === o.kind)
+      && words.every(w => `${m.model_id} ${m.name ?? ''} ${m.type ?? ''} ${m.description ?? ''}`.toLowerCase().includes(w)));
+    const page = all.slice(off, off + o.limit);
+    const models = await pool(page, 4, m => this.detail(key, m));
+    return { models, nextCursor: off + o.limit < all.length ? String(off + o.limit) : null };
+  }
+
+  /** Our input URLs are public https (presigned), which WaveSpeed fetches as is (no upload). */
+  async start(key: string, m: { ref: string }, input: Record<string, unknown>) {
+    if (!this.validRef(m.ref)) throw new ReplicateError('not a WaveSpeed model', 'failed');
+    const r = await call(this.f, 'wavespeed', `${trim(this.base())}/${m.ref}`, { method: 'POST', headers: this.h(key), body: JSON.stringify(input) }, 60_000)
+      .catch(e => { throw e instanceof ProviderUnreachable ? note(new ReplicateError(e.message, 'unavailable'), { stage: 'submit', provider: e.kind }) : e; });
+    const text = await r.text().catch(() => '');
+    let j: { code?: unknown; data?: { id?: unknown } } = {};
+    try { j = JSON.parse(text); } catch { /* below */ }
+    // An error can also come back as HTTP 200 with its own envelope code.
+    if (!r.ok || (j.code !== undefined && Number(j.code) !== 200)) throw wavespeedError(r.ok ? Number(j.code) >= 500 ? 500 : 400 : r.status, text);
+    const id = j.data?.id;
+    if (typeof id !== 'string' || !id || !/^[A-Za-z0-9_-]{1,100}$/.test(id)) throw note(new ReplicateError('WaveSpeed gave no prediction id', 'failed'), { detail: text, stage: 'submit', provider: 'wavespeed' });
+    return JSON.stringify({ id });
+  }
+  async get(key: string, handle: string): Promise<RunStatus> {
+    const { id } = JSON.parse(handle) as { id: string };
+    // Always the documented result URL on WaveSpeed's own host (never a URL from an answer: the key goes nowhere else).
+    const r = await this.f(`${trim(this.base())}/predictions/${encodeURIComponent(id)}/result`, { headers: this.h(key), signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    if (r && r.status === 401) return { status: 'failed', error: new ReplicateError("WaveSpeed refused the studio's key", 'unavailable', 401) };
+    if (!r || !r.ok) return { status: 'running' }; // 429 / 5xx / dropped: keep polling
+    const b = (await r.json().catch(() => ({}))) as { data?: { status?: unknown; outputs?: unknown[]; error?: unknown; code?: unknown } };
+    const d = b.data ?? {}, st = String(d.status ?? '').toLowerCase();
+    if (st === 'completed') {
+      const url = firstUrl(d.outputs ?? []);
+      return url ? { status: 'succeeded', url } : { status: 'failed', error: note(paidError('no output came back', 'failed'), { detail: errorText(d), stage: 'poll', provider: 'wavespeed' }) };
+    }
+    if (st === 'failed' || st === 'timeout') {
+      const code = Number(d.code) || 0, t = errorText(d.error ?? st);
+      const kind = code === 1200 || SAFETY_RE.test(t) ? 'refused' : code === 1407 || CREDIT_RE.test(t) || WS_CREDIT_RE.test(t) ? 'out_of_credit' : 'failed';
+      const words = kind === 'refused' ? `WaveSpeed's content check refused this (${t})` : kind === 'out_of_credit' ? 'WaveSpeed is out of credit' : `WaveSpeed: ${t}`;
+      return { status: 'failed', error: note(new ReplicateError(words.slice(0, 300), kind), { detail: errorText(d), stage: 'poll', provider: 'wavespeed' }) };
+    }
+    if (st === 'cancelled' || st === 'canceled' || st === 'deleted') return { status: 'canceled' };
+    return { status: 'running' }; // created, processing
+  }
+  /** WaveSpeed has no cancel call: the run finishes (and is billed). Nothing to send. */
+  async cancel() { /* no-op */ }
+}
+
+export const KINDS = ['replicate', 'fal', 'muapi', 'higgsfield', 'wavespeed'] as const satisfies readonly ProviderKind[];
 export function adapters(urls: () => Urls, f: Fetch = fetch): Record<ProviderKind, ProviderAdapter> {
   return { replicate: new ReplicateAdapter(() => urls().replicate, f), fal: new FalAdapter(() => urls(), f), muapi: new MuapiAdapter(() => urls().muapi, f),
-    higgsfield: new HiggsfieldAdapter(() => urls().higgsfield, f, HIGGSFIELD_CATALOG, urls().higgsfieldLive ?? null) };
+    higgsfield: new HiggsfieldAdapter(() => urls().higgsfield, f, HIGGSFIELD_CATALOG, urls().higgsfieldLive ?? null), wavespeed: new WaveSpeedAdapter(() => urls().wavespeed, f) };
 }

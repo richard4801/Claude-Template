@@ -85,7 +85,7 @@ export class ByoService {
     const c = ctx.config;
     const hfLive = c.HIGGSFIELD_CATALOG_LIVE === 'on'
       ? { pricingUrl: c.HIGGSFIELD_PRICING_URL, schemaPage: c.HIGGSFIELD_SCHEMA_PAGE, ttlMs: c.HIGGSFIELD_CATALOG_TTL_SEC * 1000, retryMs: 5 * 60_000 } : null;
-    this.adapters = adapters(() => ({ replicate: c.REPLICATE_API_URL, falPlatform: c.FAL_PLATFORM_URL, falQueue: c.FAL_QUEUE_URL, muapi: c.MUAPI_API_URL, higgsfield: c.HIGGSFIELD_API_URL,
+    this.adapters = adapters(() => ({ replicate: c.REPLICATE_API_URL, falPlatform: c.FAL_PLATFORM_URL, falQueue: c.FAL_QUEUE_URL, muapi: c.MUAPI_API_URL, higgsfield: c.HIGGSFIELD_API_URL, wavespeed: c.WAVESPEED_API_URL,
       higgsfieldLive: hfLive }), fetchFn);
     this.video = this.videoProvider();
     this.image = this.imageEngine();
@@ -327,7 +327,8 @@ export class ByoService {
       refs: { images: a.inputs.referenceImages, videos: 0, audios: 0 },
       duration: a.inputs.duration ?? { min: 1, max: 60 }, resolutions, aspectRatios: a.inputs.aspectRatios.length ? a.inputs.aspectRatios : AR_ALL,
       audio: a.map.audio ? 'flag' : 'none', negativePrompt: a.inputs.negativePrompt, seed: a.inputs.seed,
-      camera: { vocab: 'generic', refStyle: 'none', referenceVideo: false }, lora: false,
+      // WaveSpeed's models name references @image_1 / @video_1 (its MAGI-2 examples, 2026-11-28).
+      camera: { vocab: 'generic', refStyle: p.kind === 'wavespeed' ? 'at' : 'none', referenceVideo: false }, lora: false,
       licence: { kind: 'hosted', name: 'Owner-added model' }, status: 'active',
       byo: { studioId: r.studioId, providerId: p.id, providerKind: p.kind, providerRef: r.ref, version: r.version, displayName: r.displayName, members: r.members,
         analysis: a, fixed: r.fixedInputs, perRunUsd: price.basis === 'per_run' ? price.costUsd : 0, perSecUsd: perSec, priceScale: r.priceScale },
