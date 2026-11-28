@@ -35,6 +35,75 @@ final class ProvidersTests: XCTestCase {
         XCTAssertTrue(customs.isEmpty)
     }
 
+    /// Swap models from Settings (owner 2026-11-28): availability, takesVideo and swap decode; older servers still decode.
+    func testCatalogAndCustomModelsDecodeSwapAndAvailability() throws {
+        let page = try JSONDecoder().decode(ProviderCatalogPage.self, from: Data(#"""
+        {"models":[
+          {"ref":"hf/magi-2","name":"MAGI-2","kind":"video","missing":[],"ready":true,"availability":"contact_sales","availabilityNote":"Needs Higgsfield sales access","takesVideo":true,"swap":{"capable":true}},
+          {"ref":"hf/soul","name":"Soul","kind":"image","missing":[],"ready":true,"availability":"available","availabilityNote":null,"takesVideo":false,"swap":{"capable":false,"why":"It takes no source video"}},
+          {"ref":"a/b","name":"B","kind":"video","missing":[],"ready":true}
+        ]}
+        """#.utf8))
+        let magi = page.models[0], soul = page.models[1], old = page.models[2]
+        XCTAssertEqual(magi.availabilityBadge, "Needs Higgsfield sales access")
+        XCTAssertTrue(magi.takesVideo)
+        XCTAssertEqual(magi.swap, ProviderSwapFit(capable: true))
+        XCTAssertNil(soul.availabilityBadge, "available: no badge")
+        XCTAssertEqual(soul.swap?.why, "It takes no source video")
+        XCTAssertNil(old.availability)
+        XCTAssertNil(old.swap)
+        XCTAssertFalse(old.takesVideo)
+        XCTAssertNil(old.availabilityBadge)
+        let customs = try JSONDecoder().decode(CustomModelList.self, from: Data(#"""
+        {"models":[
+          {"id":"c_1","providerId":"p1","ref":"hf/magi-2","displayName":"MAGI-2","kind":"video","enabled":true,"status":"ready","missing":[],"takesVideo":true,"swap":{"on":true,"capable":true,"why":null}},
+          {"id":"c_2","providerId":"p1","ref":"x/y","displayName":"Y","kind":"video","enabled":false,"status":"ready","missing":[]}
+        ]}
+        """#.utf8)).models
+        XCTAssertTrue(customs[0].swapOn)
+        XCTAssertEqual(customs[0].swap?.capable, true)
+        XCTAssertFalse(customs[1].swapOn, "an older server: no swap")
+        XCTAssertNil(customs[1].swap)
+    }
+
+    /// PATCH v1/providers/models/{id}: only what's given is sent; swap alone is {"swap":true}.
+    func testModelPatchSendsOnlyWhatIsGiven() throws {
+        func json(_ p: HTTPMuseAPI.ModelPatch) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(p)) as? [String: Any])
+        }
+        let swapOnly = try json(.init(enabled: nil, displayName: nil, swap: true))
+        XCTAssertEqual(swapOnly.count, 1)
+        XCTAssertEqual(swapOnly["swap"] as? Bool, true)
+        let off = try json(.init(enabled: nil, displayName: nil, swap: false))
+        XCTAssertEqual(off["swap"] as? Bool, false)
+        let rename = try json(.init(enabled: nil, displayName: "Kling", swap: nil))
+        XCTAssertEqual(Set(rename.keys), ["displayName"])
+    }
+
+    /// The demo backend: Use for Swap on a capable model; a model that can't is refused with the reason; the errors read plainly.
+    func testDemoUseForSwapAndItsErrors() async throws {
+        let api = FakeMuseAPI()
+        let p = try await api.addProvider(kind: "fal", apiKey: "fal_live_1234567890abcdef", label: nil)
+        let page = try await api.providerModels(p.id, query: "", kind: "video", cursor: nil)
+        let kling = try await api.addProviderModel(p.id, ref: try XCTUnwrap(page.models.first { $0.swap?.capable == true }).ref, displayName: nil)
+        XCTAssertFalse(kling.swapOn, "added with Use for Swap off")
+        let on = try await api.updateCustomModel(kling.id, enabled: nil, displayName: nil, swap: true)
+        XCTAssertTrue(on.swapOn)
+        let seedance = try await api.addProviderModel(p.id, ref: try XCTUnwrap(page.models.first { $0.swap?.capable == false }).ref, displayName: nil)
+        do {
+            _ = try await api.updateCustomModel(seedance.id, enabled: nil, displayName: nil, swap: true)
+            XCTFail("a model that takes no video can't be a Swap model")
+        } catch let e as ApiError {
+            XCTAssertEqual(e.code, "not_swappable")
+            XCTAssertEqual(ProviderText.message(e), e.message, "the server's reason, as is")
+        }
+        XCTAssertEqual(ProviderText.message(ApiError("needs_setup", "This model needs a source video: switch on “Use for Swap”")),
+                       "Needs a source video · switch on Use for Swap")
+        XCTAssertEqual(ProviderText.message(ApiError("needs_setup", "This model takes no prompt")),
+                       "This model needs a setting MUSE can't fill in yet, so it can't be switched on.")
+        XCTAssertNotNil(page.models.first { $0.availabilityBadge != nil }, "the demo shows the quiet availability badge")
+    }
+
     /// Higgsfield (2026-11-11): a provider the server already has an account for connects with no key pasted.
     func testServerKeyProvider() async throws {
         let kinds = try JSONDecoder().decode(ProviderKindsList.self, from: Data(#"{"kinds":[{"kind":"muapi","label":"Muapi"},{"kind":"higgsfield","label":"Higgsfield","keyHint":"x","keyUrl":"https://console.higgsfield.ai","serverKey":true}],"keysReady":true}"#.utf8))

@@ -25,7 +25,11 @@ extension SnapshotRunner {
            let p = try? await api.addProvider(kind: "fal", apiKey: "fal_demo_key_0000_4f2a", label: nil),
            let first = try? await api.providerModels(p.id, query: "", kind: nil, cursor: nil).models.first,
            let c = try? await api.addProviderModel(p.id, ref: first.ref, displayName: nil) {
-            _ = try? await api.updateCustomModel(c.id, enabled: true, displayName: nil)
+            _ = try? await api.updateCustomModel(c.id, enabled: true, displayName: nil, swap: true)
+            // A second added model that can't be used for Swap: its row says why instead of the switch.
+            if let second = try? await api.providerModels(p.id, query: "", kind: nil, cursor: nil).models.dropFirst().first {
+                _ = try? await api.addProviderModel(p.id, ref: second.ref, displayName: nil)
+            }
         }
         let shots: [(String, @MainActor () -> Void)] = [
             ("account", { store.openSettings(.account) }),

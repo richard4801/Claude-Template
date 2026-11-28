@@ -163,6 +163,29 @@ extension AppStore {
         }
     }
 
+    /// "Use for Swap" on an added model (owner 2026-11-28: "add models I want to use for a swap" in Settings). Shown at
+    /// once; on failure it goes back and the server's reason is shown in plain words. A Swap model then appears in
+    /// Swap's model list by itself.
+    func setProviderSwap(_ m: ProviderCatalogModel, on: Bool) {
+        let s = providersState
+        guard let api = providersAPI, let c = customModel(for: m), let i = s.customs.firstIndex(where: { $0.id == c.id }) else { return }
+        let before = s.customs[i]
+        var next = before
+        next.swap = ProviderSwapFit(capable: before.swap?.capable ?? true, why: before.swap?.why, on: on)
+        s.customs[i] = next
+        Task {
+            do {
+                let saved = try await api.updateCustomModel(c.id, enabled: nil, displayName: nil, swap: on)
+                if let j = s.customs.firstIndex(where: { $0.id == saved.id }) { s.customs[j] = saved }
+                await loadProviderModels() // a model that needs a source video becomes ready once it's a Swap model
+                await loadEngines(force: true)
+            } catch {
+                if let j = s.customs.firstIndex(where: { $0.id == before.id }) { s.customs[j] = before }
+                showToast(ProviderText.message(error))
+            }
+        }
+    }
+
     func renameProviderModel(_ m: ProviderCatalogModel, to name: String) {
         let s = providersState
         guard let api = providersAPI, let pid = s.selected else { return }
