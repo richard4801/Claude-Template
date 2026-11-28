@@ -224,6 +224,11 @@ const Env = z.object({
   // Higgsfield API (owner's account): "key-id:key-secret". Unset = Higgsfield models are skipped (Replicate runs them).
   HF_CREDENTIALS: str(),
   HIGGSFIELD_API_URL: z.string().default('https://api.higgsfield.ai'),
+  // Higgsfield's live model list for custom models (byo/hfCatalog.ts): public pages, no key. "off" = the static catalog only.
+  HIGGSFIELD_CATALOG_LIVE: z.enum(['on', 'off']).default('on'),
+  HIGGSFIELD_PRICING_URL: z.string().default('https://dash.higgsfield.ai/api/v2/pricing/models/?page=1&page_size=50'),
+  HIGGSFIELD_SCHEMA_PAGE: z.string().default('https://open.higgsfield.ai/models/{ref}/playground'),
+  HIGGSFIELD_CATALOG_TTL_SEC: z.coerce.number().int().min(60).default(6 * 3600),
   // Bring your own provider (WS5, plans/api.md "Bring your own provider"): owner-added provider keys are stored encrypted
   // with this secret (32 bytes: 64 hex characters or base64). Unset = keys can't be added and custom models don't run.
   PROVIDER_KEYS_SECRET: str(),

@@ -44,6 +44,8 @@ const PatchModelBody = z.object({
   enabled: z.boolean().optional(), displayName: z.string().trim().min(1).max(60).optional(), members: z.boolean().optional(),
   price: PriceBody.nullable().optional(), priceScale: z.number().min(0.5).max(3).optional(), kind: z.enum(['image', 'video']).optional(),
   fixedInputs: z.record(z.string().max(80), z.union([z.string().max(2000), z.number(), z.boolean(), z.null()])).optional(),
+  /** Use this video model for Swap (owner 2026-11-28): the clip into its video field, her pictures into its image field. */
+  swap: z.boolean().optional(),
 }).strict();
 const parse = <T>(s: z.ZodType<T>, body: unknown): T => {
   const r = s.safeParse(body ?? {});
@@ -54,9 +56,22 @@ const parse = <T>(s: z.ZodType<T>, body: unknown): T => {
 /** What's still needed before a model can run: unknown required fields not given a fixed value, and its kind. */
 export function setupOf(r: Pick<ModelRow, 'analysis' | 'fixedInputs' | 'kind'>) {
   const fixed = r.fixedInputs ?? {};
-  const missing = r.analysis.missing.filter(f => fixed[f] === undefined || fixed[f] === null || fixed[f] === '');
+  // With Swap on, MUSE fills the video field with the clip: it isn't missing any more.
+  const swapVideo = r.analysis.useForSwap ? r.analysis.map.video : undefined;
+  const missing = r.analysis.missing.filter(f => f !== swapVideo && (fixed[f] === undefined || fixed[f] === null || fixed[f] === ''));
   if (!r.kind) missing.unshift('kind');
   return { missing, ready: missing.length === 0 };
+}
+/**
+ * Whether a custom model can be used for Swap (owner 2026-11-28): a video model with a video input (video_url,
+ * video_urls, reference videos) AND an image input (reference images or a start image) for her pictures.
+ */
+export function swapFit(r: Pick<ModelRow, 'analysis' | 'kind'>): { capable: boolean; why: string | null } {
+  const a = r.analysis;
+  if (r.kind !== 'video') return { capable: false, why: 'Only video models can be used for Swap' };
+  if (!a.map.video) return { capable: false, why: 'It takes no video input, so it can’t follow the clip' };
+  if (!a.map.referenceImages && !a.map.startImage) return { capable: false, why: 'It takes no image input for the person’s pictures' };
+  return { capable: true, why: null };
 }
 const shortSide = (r: string) => { const m = /(\d+)\s*[pP]/.exec(r); if (m) return Number(m[1]); if (/4k/i.test(r)) return 2160; if (/2k/i.test(r)) return 1440; return 720; };
 
@@ -68,7 +83,10 @@ export class ByoService {
   readonly image: ImageEngine;
   constructor(private ctx: Ctx, private fetchFn: typeof fetch = fetch) {
     const c = ctx.config;
-    this.adapters = adapters(() => ({ replicate: c.REPLICATE_API_URL, falPlatform: c.FAL_PLATFORM_URL, falQueue: c.FAL_QUEUE_URL, muapi: c.MUAPI_API_URL, higgsfield: c.HIGGSFIELD_API_URL }), fetchFn);
+    const hfLive = c.HIGGSFIELD_CATALOG_LIVE === 'on'
+      ? { pricingUrl: c.HIGGSFIELD_PRICING_URL, schemaPage: c.HIGGSFIELD_SCHEMA_PAGE, ttlMs: c.HIGGSFIELD_CATALOG_TTL_SEC * 1000, retryMs: 5 * 60_000 } : null;
+    this.adapters = adapters(() => ({ replicate: c.REPLICATE_API_URL, falPlatform: c.FAL_PLATFORM_URL, falQueue: c.FAL_QUEUE_URL, muapi: c.MUAPI_API_URL, higgsfield: c.HIGGSFIELD_API_URL,
+      higgsfieldLive: hfLive }), fetchFn);
     this.video = this.videoProvider();
     this.image = this.imageEngine();
   }
@@ -180,7 +198,10 @@ export class ByoService {
   }
   private catalogView(m: RawModel, added?: ModelRow) {
     const s = setupOf({ analysis: m.analysis, fixedInputs: {}, kind: m.analysis.kind });
+    const sw = swapFit({ analysis: m.analysis, kind: m.analysis.kind });
     return { ref: m.ref, name: m.name, description: m.description, kind: m.analysis.kind, inputs: m.analysis.inputs, missing: s.missing, ready: s.ready, price: m.price,
+      availability: m.availability ?? null, availabilityNote: m.availabilityNote ?? null,
+      takesVideo: !!m.analysis.map.video, swap: { capable: sw.capable, why: sw.why },
       added: added ? { id: added.id, enabled: added.enabled } : null };
   }
   async browse(u: AuthUser, providerId: string, query: unknown) {
@@ -209,6 +230,7 @@ export class ByoService {
     return { id: r.id, providerId: r.providerId, providerKind: (p?.kind ?? null) as ProviderKind | null, ref: r.ref, providerName: r.providerName, displayName: r.displayName,
       label: modelLabel(r.displayName, p?.kind ?? null), kind: r.kind, enabled: r.enabled, members: shown(r.id), status: s.ready ? 'ready' as const : 'needs_setup' as const, missing: s.missing, inputs: r.analysis.inputs,
       fields: r.analysis.fields, fixedInputs: r.fixedInputs, price: r.price, priceScale: r.priceScale,
+      swap: { on: !!r.analysis.useForSwap, ...swapFit(r) }, takesVideo: !!r.analysis.map.video,
       memberPrice: r.price ? { basis: r.price.basis, usd: Math.round(r.price.costUsd * r.priceScale * 10000) / 10000 } : null, createdAt: r.createdAt, updatedAt: r.updatedAt };
   }
   private async modelRow(u: AuthUser, id: string) {
@@ -259,12 +281,18 @@ export class ByoService {
       next.fixedInputs = Object.fromEntries(Object.entries({ ...r.fixedInputs, ...b.fixedInputs }).filter(([, v]) => v !== null && v !== ''));
     }
     if (next.kind === 'image' && next.price?.basis === 'per_second') throw badRequest('An image model is priced per run');
+    if (b.swap !== undefined) {
+      const fit = swapFit(next);
+      if (b.swap && !fit.capable) throw new ApiError(400, 'not_swappable', `Can’t use ${r.displayName} for Swap: ${fit.why}`);
+      next.analysis = { ...next.analysis, useForSwap: b.swap };
+    }
     if (b.enabled !== undefined) next.enabled = b.enabled;
     if (next.enabled) {
       const s = setupOf(next);
       if (!s.ready) throw new ApiError(409, 'needs_setup', `Set up ${s.missing.join(', ')} first`, );
       if (!next.price) throw new ApiError(400, 'price_required', 'Give this model a price (per run or per second) before switching it on');
-      if (next.kind === 'video' && !next.analysis.inputs.prompt) throw new ApiError(409, 'needs_setup', 'This model takes no prompt');
+      if (next.kind === 'video' && !next.analysis.inputs.prompt && !next.analysis.useForSwap) throw new ApiError(409, 'needs_setup', 'This model takes no prompt');
+      if (next.analysis.videoRequired && !next.analysis.useForSwap) throw new ApiError(409, 'needs_setup', 'This model needs a source video: switch on “Use for Swap”');
     }
     const { id: _id, studioId: _s, ...set } = next;
     await this.ctx.db.update(byoModels).set(set).where(eq(byoModels.id, r.id));
@@ -285,9 +313,16 @@ export class ByoService {
   specOf(r: ModelRow, p: Pick<ProviderRow, 'id' | 'kind'>): ModelSpec {
     const a = r.analysis, price = r.price!, perSec = price.basis === 'per_second' ? price.costUsd : 0;
     const resolutions: Resolution[] = (a.inputs.resolutions.length ? a.inputs.resolutions : ['auto']).map(x => ({ id: x, label: x === 'auto' ? 'Auto' : x, shortSide: shortSide(x), perSec }));
+    // Swap (owner 2026-11-28): New Swap's edit route: the clip into its video field, her pictures into its image field.
+    const swap = a.useForSwap && swapFit(r).capable;
+    const d = a.inputs.duration ?? { min: 1, max: 60 };
+    const shots = !a.videoRequired; // a model that needs a source video makes no shots of its own
     return {
       id: r.id, name: r.displayName, provider: 'byo', ref: r.id, adapter: 'byo',
-      modes: { text: a.inputs.prompt && !a.startRequired, image: a.inputs.startImage, reference: a.inputs.referenceImages > 0 },
+      ...(swap ? { edit: { sourceSeconds: [Math.max(1, d.min), Math.max(d.min, d.max)] as [number, number], maxImages: Math.max(1, a.inputs.referenceImages || (a.map.startImage ? 1 : 0)),
+        keepsAudio: false, tested: false, defaultResolution: resolutions[0]!.id, needsCharacter: true, prompt: !!a.map.prompt,
+        does: { background: a.map.prompt ? 'prompt' as const : 'no' as const, outfit: a.map.prompt ? 'prompt' as const : 'no' as const, character: 'yes' as const, look: a.map.prompt ? 'prompt' as const : 'no' as const, face: 'no' as const } } } : {}),
+      modes: { text: shots && a.inputs.prompt && !a.startRequired, image: shots && a.inputs.startImage, reference: shots && a.inputs.referenceImages > 0 },
       frames: { start: a.inputs.startImage, end: a.inputs.endImage, middle: 0, withRefs: a.inputs.startImage && a.inputs.referenceImages > 0 },
       refs: { images: a.inputs.referenceImages, videos: 0, audios: 0 },
       duration: a.inputs.duration ?? { min: 1, max: 60 }, resolutions, aspectRatios: a.inputs.aspectRatios.length ? a.inputs.aspectRatios : AR_ALL,

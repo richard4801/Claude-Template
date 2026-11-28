@@ -55,6 +55,7 @@ export function videoPurposes(m: ModelSpec): Purpose[] {
   if (!m.byo && (m.modes.guide || (makesShots(m) && m.camera.referenceVideo))) out.push('guide');
   if (m.modes.recast && m.recast) out.push('recast');
   if (m.extend) out.push('extend');
+  if (m.byo && m.edit) out.push('swap', 'fill'); // a custom model the owner set up for Swap
   if (m.motionSwap && makesShots(m) && m.refs.videos > 0 && m.refs.images > 0) out.push('swap', 'fill');
   return PURPOSES.filter(p => out.includes(p));
 }
