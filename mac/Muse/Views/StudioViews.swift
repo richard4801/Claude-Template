@@ -363,7 +363,7 @@ struct MemberRow: View {
                     HStack(spacing: Space.s2) {
                         Ph("user-circle", 12).foregroundStyle(t.roles.ink2)
                         Text(PrivacyText.assignedSummary(m)).scaled(t.scale.caption, m.assignedModels.isEmpty ? t.roles.ink2 : t.roles.ink).lineLimit(1)
-                        LinkText(text: "Assign models") { assignOpen = true }
+                        LinkText("Assign models") { assignOpen = true }
                             .popover(isPresented: $assignOpen, arrowEdge: .bottom) { AssignModelsSheet(memberId: m.id) { assignOpen = false } }
                     }
                     // Review mode: a popover is its own window, so the checklist is drawn in place.

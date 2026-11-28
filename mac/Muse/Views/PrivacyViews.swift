@@ -160,7 +160,7 @@ struct ModelSharingLine: View {
                 HStack(spacing: Space.s2) {
                     Ph("users", 13).foregroundStyle(t.roles.ink2)
                     Text("Shared with \(store.sharedWithLine(model))").scaled(t.scale.caption, t.roles.ink2).lineLimit(1)
-                    LinkText(text: "Share…") { open = true }
+                    LinkText("Share…") { open = true }
                         .popover(isPresented: $open, arrowEdge: .bottom) { ShareModelSheet(modelId: model.id) { open = false } }
                     if let by = store.modelMadeBy(model) {
                         Text("·").scaled(t.scale.caption, t.roles.ink2)
