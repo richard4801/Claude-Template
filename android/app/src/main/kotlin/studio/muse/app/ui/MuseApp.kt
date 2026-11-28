@@ -378,7 +378,8 @@ private fun BoxScope.ToastHost(container: AppContainer) {
             .museFloat(m, shape).clip(shape).background(r.ink).press { current = null; t.route?.let { nav.go(it) } }.padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        T(t.message, MuseTypeScale.of(m.id).label, r.canvas)
+        T(t.message, MuseTypeScale.of(m.id).label, r.canvas, Modifier.weight(1f))
+        t.action?.let { T(it, MuseTypeScale.of(m.id).label.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), r.canvas, Modifier.padding(start = 12.dp), maxLines = 1) }
     }
 }
 

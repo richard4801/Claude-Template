@@ -109,7 +109,8 @@ import studio.muse.app.ui.screens.suite.SuiteOffScreen
 import studio.muse.app.ui.screens.suite.SuitePane
 import studio.muse.app.ui.screens.suite.SuiteResultPane
 import studio.muse.app.ui.screens.suite.UpscaleSheet
-import studio.muse.app.ui.screens.suite.nextTier
+import studio.muse.app.ui.screens.suite.lowerTier
+import studio.muse.app.ui.screens.suite.tryLowerLabel
 import studio.muse.app.ui.screens.suite.rememberInputSlotPicker
 import studio.muse.app.ui.theme.Ic
 import studio.muse.app.ui.theme.muse
@@ -578,8 +579,9 @@ private fun MediaHero(ui: ComposerUi, job: studio.muse.app.data.Job?, takes: Lis
     Box(modifier.clip(shape).background(m.roles.field)) {
         run {
             SuiteResultPane(pane, ui.lead?.cover, emptyTitle = "", emptyHint = "", compact = true,
-                onRetry = { job?.let { retry(ui.d.request(ui.slots, ui.inputs, ui.recast)) } }, onTry = nextTier(ui.d.quality)?.let { t -> { ui.update { it.copy(quality = t) } } },
-                tryLabel = nextTier(ui.d.quality)?.let { "Try ${SuiteRules.tierLabel(it)}" }, onOpen = { job?.let { openTake(it.id) } })
+                onRetry = { job?.let { retry(ui.d.request(ui.slots, ui.inputs, ui.recast)) } }, onTry = lowerTier(ui.d.quality)?.let { t -> { ui.update { it.copy(quality = t).fit(ui.catalog) } } },
+                tryLabel = pane.tryLowerLabel(ui.d.quality), onOpen = { job?.let { openTake(it.id) } },
+                onPickModel = { ui.open(ComposerSheet(SheetKind.SETTINGS, tab = "model")) })
         }
     }
 }
@@ -1089,8 +1091,9 @@ private fun RecentTakes(ui: ComposerUi, job: studio.muse.app.data.Job?, recent: 
             }
             Box((if (idle) idleMod else Modifier.size(big, big * 16 / 9)).clip(RoundedCornerShape(if (m.isA) 0.dp else 10.dp))) {
                 SuiteResultPane(pane, ui.lead?.cover, emptyTitle = "Your shot appears here", emptyHint = "Describe it below, press Generate.", compact = true,
-                    onRetry = { job?.let { retry(ui.d.request(ui.slots, ui.inputs, ui.recast)) } }, onTry = nextTier(ui.d.quality)?.let { t -> { ui.update { it.copy(quality = t) } } },
-                    tryLabel = nextTier(ui.d.quality)?.let { "Try ${SuiteRules.tierLabel(it)}" }, onOpen = { job?.let { openTake(it.id) } })
+                    onRetry = { job?.let { retry(ui.d.request(ui.slots, ui.inputs, ui.recast)) } }, onTry = lowerTier(ui.d.quality)?.let { t -> { ui.update { it.copy(quality = t).fit(ui.catalog) } } },
+                    tryLabel = pane.tryLowerLabel(ui.d.quality), onOpen = { job?.let { openTake(it.id) } },
+                    onPickModel = { ui.open(ComposerSheet(SheetKind.SETTINGS, tab = "model")) })
             }
             recent.forEach { j ->
                 val p = SuitePane.of(j, takes, j.modelName)

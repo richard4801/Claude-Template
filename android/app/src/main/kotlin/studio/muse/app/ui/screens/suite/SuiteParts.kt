@@ -206,6 +206,8 @@ fun GenerateBar(label: String, onClick: () -> Unit, modifier: Modifier = Modifie
 fun BoxScope.SuiteResultPane(
     pane: SuitePane, art: ImageRef?, emptyTitle: String = "Your shot appears here", emptyHint: String = "Pick a character, describe the moment, press Generate.",
     onRetry: () -> Unit = {}, onTry: (() -> Unit)? = null, tryLabel: String? = null, onOpen: (() -> Unit)? = null, compact: Boolean = false,
+    /** "Pick another model" on a take a retry can't fix (provider_no_access): opens the model picker where the take was made. */
+    onPickModel: (() -> Unit)? = null,
 ) {
     val m = muse
     when (pane.phase) {
@@ -256,10 +258,15 @@ fun BoxScope.SuiteResultPane(
                     val scope = androidx.compose.runtime.rememberCoroutineScope()
                     if (repo.ownerNow()) StageButton(Job.RECOVER, { scope.launch { repo.recoverJob(recoverId) } }, primary = true, icon = "retry")
                     else T(Job.RECOVER_BY_OWNER, m.type.tiny, Color.White.copy(alpha = .8f), align = TextAlign.Center)
+                } else if (!pane.canRetry) {
+                    // A retry would be refused the same way (the model isn't open on the studio's account, owner 2026-11-28):
+                    // no Retry or Try Draft; pick another model.
+                    if (onPickModel != null) StageButton(Job.PICK_ANOTHER, onPickModel, primary = true, icon = "cube")
                 } else {
                     // Not free: the failed run was refunded and a retry is a new run at the same price (owner bug 2026-11-11).
                     StageButton(if (pane.price.isBlank() || pane.price == "$0.00") "Retry" else "Retry · ${pane.price}", onRetry, primary = true, icon = "retry")
-                    if (onTry != null && tryLabel != null) StageButton(tryLabel, onTry)
+                    // Only where the quality ladder applies and a lower tier exists (New Swap's model sets its own resolutions).
+                    if (onTry != null && tryLabel != null && pane.offersLowerTier) StageButton(tryLabel, onTry)
                 }
             }
         }

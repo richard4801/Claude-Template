@@ -317,6 +317,8 @@ data class Job(
     /** Failed replicate/suite jobs: provider_refused | provider_failed | provider_rate_limited | provider_timeout |
      *  provider_paid_unsaved | provider_unconfirmed (made and charged at the provider: Recover, not Retry). */
     val errorCode: String? = null,
+    /** False when the server says a retry can't work; older servers send none. */
+    val retryable: Boolean? = null,
     /** Done replicate jobs: output seconds Replicate billed. */
     val billedSeconds: Double? = null,
     /** AI suite (build step 2): the composer draft it was made from, as sent ("Reuse settings"). */
@@ -330,7 +332,15 @@ data class Job(
     /** The provider made (and charged for) the video but the server couldn't save it, or may still finish it: the owner
      *  brings it back with Recover (free, POST /v1/jobs/:id/recover). Retry would pay for it again. */
     val canRecover get() = failed && errorCode in RECOVER_CODES
+    /** Retry makes sense: not when the server says it can't work, or the failure is one a retry meets again
+     *  (provider_no_access: the model isn't open on the studio's account; pick another model, owner 2026-11-28). */
+    val canRetry get() = retryable != false && errorCode !in NO_RETRY_CODES
+    /** "Try Draft" (one tier down) makes sense: the quality ladder applies. Not to a New Swap take (mode remix), whose model
+     *  sets its own resolutions (MAGI-2 has no Draft). */
+    val offersLowerTier get() = request.mode != "remix"
     companion object {
+        val NO_RETRY_CODES = setOf("provider_no_access")
+        const val PICK_ANOTHER = "Pick another model"
         val RECOVER_CODES = setOf("provider_paid_unsaved", "provider_unconfirmed")
         const val RECOVER = "Recover"
         /** What a member sees instead (Recover is owner-only on the server). */

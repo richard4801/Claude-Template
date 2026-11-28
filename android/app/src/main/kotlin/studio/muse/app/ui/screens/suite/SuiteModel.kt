@@ -210,6 +210,10 @@ data class SuitePane(
     val failure: String? = null,
     /** Failed after the provider made (and charged for) it: Recover (owner, free) instead of Retry. */
     val recoverJobId: String? = null,
+    /** False: a retry would be refused the same way (provider_no_access): no Retry or Try Draft, "Pick another model". */
+    val canRetry: Boolean = true,
+    /** False on a New Swap take: its model sets its own resolutions, so no "Try Draft". */
+    val offersLowerTier: Boolean = true,
 ) {
     companion object {
         val STEPS = listOf("Keyframe from %s’s sheet", "Motion & camera", "Sharpen & finish")
@@ -224,7 +228,8 @@ data class SuitePane(
             return when (st.phase) {
                 StagePhase.IDLE -> SuitePane()
                 StagePhase.READY -> SuitePane(StagePhase.READY, "Ready", "100%", 1f, "Ready", price = st.price, takes = st.takes)
-                StagePhase.FAILED -> SuitePane(StagePhase.FAILED, "Failed", st.percent, st.progress, "Failed", price = st.price, failure = st.failure, recoverJobId = j.id.takeIf { j.canRecover })
+                StagePhase.FAILED -> SuitePane(StagePhase.FAILED, "Failed", st.percent, st.progress, "Failed", price = st.price, failure = st.failure, recoverJobId = j.id.takeIf { j.canRecover },
+                    canRetry = j.canRetry, offersLowerTier = j.offersLowerTier)
                 StagePhase.QUEUED -> {
                     val pos = j.queuePosition
                     val badge = if (pos != null && pos > 1) "#$pos in line" else "In line"
@@ -248,6 +253,12 @@ data class SuitePane(
 
 /** The quality ladder's next step up ("Try Standard" after a failed Draft), or null at Cinema. */
 fun nextTier(id: String?): String? = SuiteRules.TIERS.indexOf(id ?: "draft").let { i -> SuiteRules.TIERS.getOrNull(i + 1) }
+
+/** The quality ladder's step down ("Try Draft" after a failed Standard), or null at Draft (nothing lower). */
+fun lowerTier(id: String?): String? = SuiteRules.TIERS.indexOf(id ?: "draft").let { i -> if (i > 0) SuiteRules.TIERS[i - 1] else null }
+
+/** "Try Draft" on a failed take: one tier down, only where a lower tier exists and the ladder applies (not New Swap). */
+fun SuitePane.tryLowerLabel(quality: String?): String? = lowerTier(quality)?.takeIf { offersLowerTier && canRetry }?.let { "Try ${SuiteRules.tierLabel(it)}" }
 
 /** "62%" as a whole number. */
 fun pct(p: Float) = "${(p * 100).roundToInt()}%"

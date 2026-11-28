@@ -28,6 +28,8 @@ class NewSwapState(private val c: AppContainer, private val store: SuiteStore) {
     val error = MutableStateFlow<String?>(null)
     val models = MutableStateFlow<RemixModels?>(null)
     val generating = MutableStateFlow(false)
+    /** "Pick another model" on a failed New Swap take: the Model menu opens on arrival. */
+    val pickModel = MutableStateFlow(false)
     /** Jobs started here (newest last): the stage follows them. */
     val jobs = MutableStateFlow<List<String>>(emptyList())
     /** Demo mode starts with the sample clip (off for the empty screen's screenshots). */

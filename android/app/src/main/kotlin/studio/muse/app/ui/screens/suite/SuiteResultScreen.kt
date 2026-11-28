@@ -145,7 +145,11 @@ fun SuiteResultScreen(jobId: String) {
                         val url = take.videoUrl
                         if (url != null) StageVideo(url, take.thumb, true, Modifier.fillMaxSize()) else RefImage(take.thumb, Modifier.fillMaxSize(), 20)
                         if (url == null) Box(Modifier.align(Alignment.Center).size(48.dp).clip(RoundedCornerShape(999.dp)).background(Color.White.copy(alpha = .9f)), contentAlignment = Alignment.Center) { Ic("play", 20.dp, Color(0xFF141210)) }
-                    } else SuiteResultPane(pane, job.thumb, onRetry = retake, compact = true)
+                    } else SuiteResultPane(pane, job.thumb, onRetry = retake, compact = true, onPickModel = {
+                        // Where the take was made: New Swap's Model menu, else the composer's model list.
+                        if (job.request.mode == "remix") { store.newSwap.pickModel.value = true; nav.go(Routes.SUITE_SWAP) }
+                        else { store.sheet.value = studio.muse.app.ui.screens.suite.composer.ComposerSheet(studio.muse.app.ui.screens.suite.composer.SheetKind.SETTINGS, tab = "model"); nav.go(Routes.SUITE_SHOT) }
+                    })
                 }
                 if (takes.isNotEmpty() || pane.phase == StagePhase.RENDERING) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically) {

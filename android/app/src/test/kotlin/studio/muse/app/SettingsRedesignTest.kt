@@ -116,8 +116,8 @@ class SettingsRedesignScreenshotTest(private val theme: String, private val stat
                 assertTrue(compose.onAllNodesWithText("Default models").fetchSemanticsNodes().isEmpty())
             }
             "ai" -> compose.onNodeWithText("Default models", useUnmergedTree = true).let { } // present once settings load
-            "providers" -> compose.onNodeWithText("Studio Replicate", substring = true).assertIsDisplayed()
-            "provider_models" -> compose.onNodeWithText("Seedream 4").assertIsDisplayed()
+            "providers" -> compose.onNodeWithTag("provider_p_ws").assertIsDisplayed()
+            "provider_models" -> compose.onNodeWithText("FLUX 1.1 Pro").assertIsDisplayed()
             "account" -> compose.onNodeWithText("Sign out").assertIsDisplayed()
             "studio" -> compose.onNodeWithText("Start at").assertIsDisplayed()
             "advanced" -> compose.onNodeWithText("Server").assertIsDisplayed()

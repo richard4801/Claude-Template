@@ -460,6 +460,8 @@ private fun NewSwapBar(wide: Boolean, est: studio.muse.app.data.SuiteEstimate?, 
     val generating by ns.generating.collectAsState()
     val scope = rememberCoroutineScope()
     var pick by remember { mutableStateOf(false) }
+    val wantPick by ns.pickModel.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(wantPick) { if (wantPick) { pick = true; ns.pickModel.value = false } }
     val row = models?.models?.firstOrNull { if (d.engineModel == null) it.auto else it.model == d.engineModel }
     val label = when {
         clip == null -> "Generate"

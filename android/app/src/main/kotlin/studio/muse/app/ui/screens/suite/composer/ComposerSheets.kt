@@ -188,7 +188,7 @@ fun BoxScope.ComposerSheetHost(sheet: ComposerSheet, x: SheetContext) {
         }
         SheetKind.REFERENCES -> if (d.tool == ComposerTool.PHOTO) PhotoReferencesSheet(x) // Photo tool (workstream 3): pose / look / scene references
             else PickerShell("References", x.wide, x.close) { ReferencesBody(x) }
-        SheetKind.SETTINGS -> PickerShell("Settings", x.wide, x.close, heightFraction = .9f, footer = { SettingsFooter(x) }) { SettingsBody(x) }
+        SheetKind.SETTINGS -> PickerShell("Settings", x.wide, x.close, heightFraction = .9f, footer = { SettingsFooter(x) }) { SettingsBody(x, modelOpen = sheet.tab == "model") }
         SheetKind.TOOLS -> ModeMenu(x) // owner decision 2026-11-08: a plain grouped mode menu, no presets (ModeMenu.kt)
         SheetKind.CHARACTER -> PickerShell("Character", x.wide, x.close, heightFraction = .7f) { CharacterBody(x) }
         SheetKind.TOKEN -> {
@@ -334,7 +334,8 @@ private fun ColumnScope.ReferencesBody(x: SheetContext) {
 }
 
 @Composable
-private fun ColumnScope.SettingsBody(x: SheetContext) {
+/** [modelOpen]: opened from "Pick another model" on a failed take, so the model list starts open. */
+private fun ColumnScope.SettingsBody(x: SheetContext, modelOpen: Boolean = false) {
     val m = muse
     val d = x.d
     val tiers = x.catalog?.tiers?.ifEmpty { null } ?: SuiteRules.TIERS.map { studio.muse.app.data.SuiteTier(it, SuiteRules.tierLabel(it), available = true) }
@@ -365,7 +366,7 @@ private fun ColumnScope.SettingsBody(x: SheetContext) {
         // others, then "Your providers". Members never see models; they keep the quality tiers above.
         val groups = ModelPicker.groups(x.catalog, d.quality, purpose = d.pickPurpose)
         if (x.owner && !groups.isEmpty && d.tool in ComposerDraft.PROMPT_TOOLS) {
-            var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(d.engineModel != null) }
+            var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(d.engineModel != null || modelOpen) }
             Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(12.dp)).background(m.t.surface).press { open = !open }
                 .semantics(mergeDescendants = true) { role = Role.Button; contentDescription = "Model: ${d.modelLabel(x.catalog)}. Only you see models" }.padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

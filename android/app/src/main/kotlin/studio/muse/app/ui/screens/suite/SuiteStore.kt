@@ -163,8 +163,10 @@ class SuiteStore(private val c: AppContainer) {
 
     /** Generate: the job, or the plain reason it couldn't start (as a toast too). Claude never calls this: only a tap does. */
     suspend fun generate(req: SuiteShotRequest, into: MutableStateFlow<List<String>>? = null): Job? {
-        val (j, err) = c.repo.createSuiteShot(req)
-        if (err != null) c.repo.toast(memberSafeText(err))
+        val (j, err, code) = c.repo.createSuiteShotCoded(req)
+        // engine_not_allowed: the server's words as is ("… turn it on in Settings → Providers"), with the way there.
+        if (err != null && code == "engine_not_allowed" && owner) c.repo.toast(err, studio.muse.app.ui.Routes.SETTINGS_PROVIDERS, "Open Settings")
+        else if (err != null) c.repo.toast(memberSafeText(err))
         if (j != null) { into?.update { (it - j.id) + j.id }; requests.update { it + (j.id to req) } }
         return j
     }

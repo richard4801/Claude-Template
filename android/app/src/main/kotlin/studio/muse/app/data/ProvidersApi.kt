@@ -19,10 +19,38 @@ import okhttp3.RequestBody.Companion.toRequestBody
 
 // ---------------------------------------------------------------- types
 
-/** GET /v1/providers/kinds: a provider the studio can connect (replicate, fal, muapi, higgsfield). [serverKey]: the server already
- *  has an account for it (Higgsfield), so it connects with no key pasted. */
+/** GET /v1/providers/kinds: a provider the studio can connect (replicate, fal, muapi, higgsfield, wavespeed). [serverKey]: the
+ *  server already has an account for it (Higgsfield), so it connects with no key pasted. [catalog] (live | live+docs) and [price]
+ *  (list | quote | quote+list) say where its models and prices come from; older servers send neither. */
 @Serializable
-data class ProviderKind(val kind: String, val label: String = "", val keyHint: String = "", val keyUrl: String? = null, val serverKey: Boolean = false)
+data class ProviderKind(
+    val kind: String, val label: String = "", val keyHint: String = "", val keyUrl: String? = null, val serverKey: Boolean = false,
+    val catalog: String? = null, val price: String? = null,
+) {
+    /** The add sheet's line under the provider's name ("Live model list · published prices"); "" on an older server. */
+    val sourceLine: String get() = buildList {
+        if (catalog != null) add("Live model list")
+        when (price) { "list" -> add("published prices"); "quote", "quote+list" -> add("priced per run by the provider") }
+        if (serverKey) add("studio account available")
+    }.joinToString(" · ")
+}
+
+/** One mode a model can be used for (shot, swap, extend, photo, outfit, character, plate). [on]: it shows up there;
+ *  [capable] false with [why]: it can't serve that mode. */
+@Serializable
+data class ProviderUse(val use: String, val label: String = "", val detail: String = "", val on: Boolean = false, val capable: Boolean = true, val why: String? = null) {
+    val shownLabel get() = label.ifBlank { use.replaceFirstChar { it.uppercase() } }
+
+    companion object {
+        /** "Shot, Swap": the labels of the uses that are on. */
+        fun summary(uses: List<ProviderUse>) = uses.filter { it.on }.joinToString(", ") { it.shownLabel }
+        fun onIds(uses: List<ProviderUse>) = uses.filter { it.on }.map { it.use }
+    }
+}
+
+/** Whether a model can be used for Swap (it takes a source video) and, on an added one, whether it is. */
+@Serializable
+data class ProviderSwapFit(val capable: Boolean = false, val why: String? = null, val on: Boolean? = null)
 
 @Serializable
 data class ProviderKinds(val kinds: List<ProviderKind> = emptyList(), val keysReady: Boolean = true)
@@ -94,20 +122,36 @@ data class ProviderCatalogModel(
     val ref: String,
     val name: String = "",
     val description: String? = null,
-    /** image | video */
-    val kind: String = "image",
+    /** image | video; null when the provider doesn't say (it needs setting up). */
+    val kind: String? = null,
     val inputs: ProviderInputs = ProviderInputs(),
     val missing: List<String> = emptyList(),
-    val ready: Boolean = false,
+    val ready: Boolean = true,
     val price: ProviderPrice? = null,
     val added: AddedRef? = null,
-)
+    /** available | contact_sales | …; null on an older server. */
+    val availability: String? = null,
+    val availabilityNote: String? = null,
+    val takesVideo: Boolean = false,
+    val swap: ProviderSwapFit? = null,
+    /** Every mode it could be used for, `on` for the ones adding it switches on (the server's defaults). */
+    val uses: List<ProviderUse> = emptyList(),
+) {
+    val shownName get() = name.ifBlank { ref }
+    /** A quiet badge when it isn't simply available; the model can still be added. */
+    val availabilityBadge: String? get() {
+        val a = availability ?: return null
+        if (a == "available") return null
+        return availabilityNote ?: a.replace('_', ' ').split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+    }
+}
 
 @Serializable
 data class ProviderCatalogPage(val models: List<ProviderCatalogModel> = emptyList(), val nextCursor: String? = null)
 
+/** POST /v1/providers/:id/models: add, set its uses and switch it on in one call. Only what's given is sent. */
 @Serializable
-data class AddProviderModel(val ref: String, val displayName: String? = null)
+data class AddProviderModel(val ref: String, val displayName: String? = null, val uses: List<String>? = null, val enabled: Boolean? = null)
 
 @Serializable
 data class MemberPrice(val basis: String = "per_run", val usd: Double = 0.0)
@@ -135,9 +179,21 @@ data class CustomModel(
     val memberPrice: MemberPrice? = null,
     val createdAt: Long = 0,
     val updatedAt: Long = 0,
+    val availability: String? = null,
+    val availabilityNote: String? = null,
+    val takesVideo: Boolean = false,
+    val swap: ProviderSwapFit? = null,
+    /** The name the pickers show ("MAGI-2 · WaveSpeed"); null on an older server. */
+    val label: String? = null,
+    val uses: List<ProviderUse> = emptyList(),
+    /** Why it can't be switched on yet, in plain words (needs_setup). */
+    val setup: List<String> = emptyList(),
 ) {
     val name get() = displayName.ifBlank { providerName.ifBlank { ref } }
+    val shownName get() = label?.ifBlank { null } ?: name
     val ready get() = status == "ready"
+    val needsSetup get() = status == "needs_setup"
+    val swapOn get() = swap?.on == true
 }
 
 @Serializable
@@ -151,7 +207,54 @@ data class CustomModelPatch(
     val members: Boolean? = null,
     val price: ProviderPrice? = null,
     val priceScale: Double? = null,
+    val swap: Boolean? = null,
+    /** The modes it's used for; [] = none. */
+    val uses: List<String>? = null,
 )
+
+/** The providers' words (the Mac's ProviderText). */
+object ProviderText {
+    /** "Key ending a1b2, added 8 Nov. 9 of 48 models on." */
+    fun line(p: Provider, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
+        val sb = StringBuilder(if (p.serverKey) "The studio's account" else "Key ending ${p.keyLast4.replace("…", "")}")
+        if (p.createdAt > 0) {
+            val d = java.time.Instant.ofEpochMilli(p.createdAt).atZone(zone)
+            sb.append(", added ${d.dayOfMonth} ${d.month.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH)}")
+        }
+        sb.append(". ${p.models.enabled} of ${p.models.added} models on.")
+        if (p.invalid) sb.append(" The provider refused this key: replace it.")
+        return sb.toString()
+    }
+
+    /** "$0.08/s", "$0.04 per image", "$0.035 per run" (cents when exact, else tenths of a cent); "" when unknown. */
+    fun priceLine(p: ProviderPrice?, kind: String?): String {
+        p ?: return ""
+        val cents = p.costUsd * 100
+        val v = if (kotlin.math.abs(cents - Math.round(cents)) < 0.0001) String.format(java.util.Locale.US, "$%.2f", p.costUsd)
+            else String.format(java.util.Locale.US, "$%.3f", p.costUsd)
+        if (p.perSecond) return "$v/s"
+        return v + if (kind == "image") " per image" else " per run"
+    }
+
+    /** The server's errors in plain words. */
+    fun message(e: Throwable): String {
+        val a = e as? ApiException ?: return e.message ?: "Something went wrong"
+        val msg = a.message.orEmpty()
+        return when (a.code) {
+            "invalid_key" -> "The provider didn't accept that key. Check it and paste it again."
+            "provider_keys_unavailable" -> "Provider keys aren't set up on the server yet."
+            "provider_unreachable" -> "Couldn't reach the provider just now. Try again in a minute."
+            "not_swappable" -> msg.ifBlank { "This model can't be used for Swap." }
+            "not_capable" -> msg.ifBlank { "This model can't be used for that." }
+            "engine_not_allowed" -> msg
+            "needs_setup" ->
+                if (msg.contains("source video", true) || msg.contains("Use for Swap", true)) "Needs a source video · switch on Use for Swap"
+                else "This model needs a setting MUSE can't fill in yet, so it can't be switched on."
+            "price_required" -> "This model needs a price before it can be switched on."
+            else -> msg.ifBlank { "Something went wrong" }
+        }
+    }
+}
 
 // ---------------------------------------------------------------- the API
 
@@ -164,7 +267,7 @@ interface ProvidersApi {
     /** Rename and/or rotate the key. */
     suspend fun patch(id: String, patch: ProviderPatch): Provider
     suspend fun remove(id: String)
-    suspend fun catalog(providerId: String, q: String = "", kind: String? = null, cursor: String? = null, limit: Int = 30): ProviderCatalogPage
+    suspend fun catalog(providerId: String, q: String = "", kind: String? = null, cursor: String? = null, limit: Int = 50): ProviderCatalogPage
     /** Added switched off. */
     suspend fun addModel(providerId: String, req: AddProviderModel): CustomModel
     suspend fun models(): List<CustomModel>

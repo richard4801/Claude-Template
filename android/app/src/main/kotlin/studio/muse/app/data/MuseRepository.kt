@@ -63,7 +63,8 @@ private data class Loaded(
 )
 
 /** A toast line, optionally tappable. */
-data class Toast(val message: String, val route: String? = null, val id: Long = System.nanoTime())
+/** [action]: the tap's label at the toast's end ("Open Settings"), going to [route]. */
+data class Toast(val message: String, val route: String? = null, val action: String? = null, val id: Long = System.nanoTime())
 
 /** Hooks the repository calls when jobs finish or fail (local notification, toast). */
 fun interface JobListener {
@@ -189,7 +190,7 @@ class MuseRepository(
         }
     }
 
-    fun toast(msg: String, route: String? = null) { _toasts.tryEmit(Toast(msg, route)) }
+    fun toast(msg: String, route: String? = null, action: String? = null) { _toasts.tryEmit(Toast(msg, route, action)) }
 
     suspend fun refresh() {
         try {
@@ -469,8 +470,13 @@ class MuseRepository(
     }
 
     /** AI suite (workstream 1): a shot is a render job; it goes into the list at once, then its live events move it. */
-    suspend fun createSuiteShot(req: SuiteShotRequest) = attemptInline { createSuiteShot(req) }.also { (j, _) ->
-        if (j != null) { _state.update { s -> s.copy(jobs = s.jobs.upsert(j) { it.id == j.id }.sortedByDescending { it.createdAt }) }; refreshBalance() }
+    suspend fun createSuiteShot(req: SuiteShotRequest) = createSuiteShotCoded(req).let { (j, err, _) -> j to err }
+
+    /** As [createSuiteShot], with the server's code when it refused (engine_not_allowed gets an "Open Settings" action). */
+    suspend fun createSuiteShotCoded(req: SuiteShotRequest): Triple<Job?, String?, String?> {
+        val r = try { Triple(api.createSuiteShot(req), null, null) } catch (e: ApiException) { Triple(null, ErrorText.of(e), e.code) }
+        r.first?.let { j -> _state.update { s -> s.copy(jobs = s.jobs.upsert(j) { it.id == j.id }.sortedByDescending { it.createdAt }) }; refreshBalance() }
+        return r
     }
 
     /** AI suite · Photo tool (workstream 3): the stills come back as takes, straight into the library. */
