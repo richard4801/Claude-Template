@@ -193,6 +193,12 @@ describe('WaveSpeed against a FAKE WaveSpeed', () => {
       expect(on.status, JSON.stringify(on.body)).toBe(200);
       const spec = modelById(mid)!;
       expect(spec.camera.refStyle).toBe('at');
+      // No resolution field, but MAGI-2 makes 1080p: the pill and the summary read 1080p (fixed), never "auto".
+      expect(spec.resolutions.map(r => [r.id, r.label])).toEqual([['1080p', '1080p']]);
+      const rm = (await owner.req('POST', '/v1/suite/remix/models', { clipId: 'c_ws', remix: { character: { kind: 'model', modelId: char.id } } })).body;
+      expect(rm.models.find((x: any) => x.model === mid)).toMatchObject({ limits: { resolutions: ['1080p'], resolutionFixed: true }, price: { resolution: '1080p' } });
+      expect((await owner.req('GET', '/v1/engines?purpose=swap')).body.engines.find((e: any) => e.model === mid).limits).toMatchObject({ resolutions: [{ id: '1080p', label: '1080p' }], resolutionFixed: true });
+      expect((await owner.req('GET', '/v1/providers/models')).body.models.find((x: any) => x.id === mid).outputResolution).toBe('1080p');
       expect(spec.modes).toMatchObject({ text: true, reference: true }); // also a shot model
       const est = await owner.req('POST', '/v1/suite/shots/estimate', { mode: 'remix', clipId: 'c_ws', engineModel: mid, remix: { character: { kind: 'model', modelId: char.id } } });
       expect(est.status, JSON.stringify(est.body)).toBe(200);
@@ -242,6 +248,16 @@ describe('WaveSpeed against a FAKE WaveSpeed', () => {
       expect((await owner.req('GET', '/v1/engines?purpose=plate')).body.engines.map((e: any) => e.model)).toContain(turbo.id);
       expect((await owner.req('GET', '/v1/engines?purpose=photo')).body.engines.map((e: any) => e.model)).not.toContain(turbo.id);
     });
+  });
+});
+
+describe('the output resolution of a model with no resolution field', () => {
+  it('curated (MAGI-2 on WaveSpeed: 1080p), else the one resolution the description names, else unknown (Auto)', async () => {
+    const { knownResolution } = await import('../src/byo/presets.js');
+    expect(knownResolution('wavespeed', 'sand-ai/magi-2/reference-to-video')).toBe('1080p');
+    expect(knownResolution('wavespeed', 'acme/x/text-to-video', 'Generates 720p videos with sound.')).toBe('720p');
+    expect(knownResolution('wavespeed', 'acme/x/text-to-video', 'From 480p up to 1080p.')).toBeNull(); // two named: not reliable
+    expect(knownResolution('muapi', 'whatever', null)).toBeNull();
   });
 });
 

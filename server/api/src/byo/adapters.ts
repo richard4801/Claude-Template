@@ -13,7 +13,7 @@ import { note } from '../lib/failure.js';
 import { availabilityNote, HfLiveCatalog, type HfLiveEntry, type HfLiveOpts } from './hfCatalog.js';
 
 import { friendlyName } from './names.js';
-import { PRESETS, type GenericSpec, type ProviderKind, type ProviderPreset } from './presets.js';
+import { knownResolution, PRESETS, type GenericSpec, type ProviderKind, type ProviderPreset } from './presets.js';
 export type { ProviderKind };
 export type Price = { basis: 'per_run' | 'per_second'; costUsd: number; source: 'provider' | 'owner' };
 export type RawModel = { ref: string; version: string | null; name: string; description: string | null; analysis: Analysis; price: Price | null;
@@ -806,6 +806,7 @@ export class GenericAdapter implements ProviderAdapter {
     if (hit?.value && Date.now() - hit.at < MUAPI_TTL) return hit.value;
     const analysis = analyse({}, presetSchema(m.schema, this.g.mediaFields), { category: `x-to-${m.kind}`, text: `${m.name} ${m.description ?? ''}` });
     if (!analysis.kind) analysis.kind = m.kind;
+    if (!analysis.map.resolution) analysis.outputResolution = knownResolution(this.kind, m.id, m.description);
     const known = this.g.curated.find(c => c.id === m.id);
     const quoted = await dearestPrice(analysis, { prompt: 'x' }, body => this.quote(key, m.id, body));
     const price: Price | null = quoted ?? (known?.perSecUsd != null ? { basis: 'per_second', costUsd: known.perSecUsd, source: 'provider' }

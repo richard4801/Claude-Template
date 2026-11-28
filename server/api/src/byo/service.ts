@@ -29,7 +29,7 @@ import { availabilityNote } from './hfCatalog.js';
 import { friendlyName } from './names.js';
 /** The name shown for an added model: its display name, or (added before readable names, when it is just the id) one made from the id. */
 const shownName = (r: { displayName: string; ref: string }) => (r.displayName.toLowerCase() === r.ref.toLowerCase() ? friendlyName(r.ref, null).slice(0, 60) : r.displayName);
-import { PRESETS } from './presets.js';
+import { knownResolution, PRESETS } from './presets.js';
 import { defaultUses, fitsOf, isUse, usesOf, usesView, useFit, withUses, type Use } from './uses.js';
 
 type ProviderRow = typeof byoProviders.$inferSelect;
@@ -222,6 +222,7 @@ export class ByoService {
     const sw = swapFit({ analysis: m.analysis, kind: m.analysis.kind });
     return { ref: m.ref, name: friendlyName(m.ref, m.name), description: m.description, kind: m.analysis.kind, inputs: m.analysis.inputs, missing: s.missing, ready: s.ready, price: m.price,
       availability: m.availability ?? null, availabilityNote: m.availabilityNote ?? null,
+      outputResolution: m.analysis.inputs.resolutions.length ? null : m.analysis.outputResolution ?? null,
       takesVideo: !!m.analysis.map.video, swap: { capable: sw.capable, why: sw.why },
       // What adding it switches on, and what else it could do (Settings shows these before the owner adds it).
       uses: usesView({ analysis: withUses(m.analysis, defaultUses({ analysis: m.analysis, kind: m.analysis.kind })), kind: m.analysis.kind }),
@@ -256,6 +257,7 @@ export class ByoService {
       swap: { on: usesOf(r).includes('swap'), ...swapFit(r) }, takesVideo: !!r.analysis.map.video, uses: usesView(r),
       availability: r.analysis.availability ?? null, availabilityNote: availabilityNote(r.analysis.availability ?? undefined),
       setup: setupWhy(r),
+      outputResolution: r.analysis.inputs.resolutions.length ? null : r.analysis.outputResolution ?? knownResolution(p?.kind ?? null, r.ref),
       memberPrice: r.price ? { basis: r.price.basis, usd: Math.round(r.price.costUsd * r.priceScale * 10000) / 10000 } : null, createdAt: r.createdAt, updatedAt: r.updatedAt };
   }
   private async modelRow(u: AuthUser, id: string) {
@@ -351,7 +353,9 @@ export class ByoService {
   /** A ready, enabled, priced video model as a Suite registry entry (priced in cost; the plan applies priceScale). */
   specOf(r: ModelRow, p: Pick<ProviderRow, 'id' | 'kind'>): ModelSpec {
     const a = r.analysis, price = r.price!, perSec = price.basis === 'per_second' ? price.costUsd : 0;
-    const resolutions: Resolution[] = (a.inputs.resolutions.length ? a.inputs.resolutions : ['auto']).map(x => ({ id: x, label: x === 'auto' ? 'Auto' : x, shortSide: shortSide(x), perSec }));
+    // No resolution field: what it is known to make (MAGI-2: 1080p; read again for models added before), else Auto.
+    const fixed = !a.map.resolution ? a.outputResolution ?? knownResolution(p.kind, r.ref) : null;
+    const resolutions: Resolution[] = (a.inputs.resolutions.length ? a.inputs.resolutions : [fixed ?? 'auto']).map(x => ({ id: x, label: x === 'auto' ? 'Auto' : x, shortSide: shortSide(x), perSec }));
     // Swap (owner 2026-11-28): New Swap's edit route: the clip into its video field, her pictures into its image field.
     const uses = usesOf(r);
     const swap = uses.includes('swap') && swapFit(r).capable;
