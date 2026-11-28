@@ -37,14 +37,14 @@ const entry = (ref: string) => higgsfieldCatalog().find(e => e.ref === ref)!;
 const analysisOf = (ref: string) => { const e = entry(ref); return analyse({}, e.schema as any, { category: `x-to-${e.kind}`, text: e.name }); };
 
 describe('Higgsfield catalog (from its docs)', () => {
-  it('lists every documented model; 69 can run in MUSE, 14 need a source video (not wired to custom models yet)', () => {
+  it('lists every documented model; 72 can run shots in MUSE, 14 need a source video (Swap: byo-hf-live-swap.test.ts)', () => {
     const all = higgsfieldCatalog();
-    expect(all).toHaveLength(83);
+    expect(all).toHaveLength(86); // + MAGI-2's three endpoints (2026-11-28)
     expect(all.filter(e => e.kind === 'image')).toHaveLength(16);
     const setup = all.map(e => ({ e, s: setupOf({ analysis: analysisOf(e.ref), fixedInputs: {}, kind: e.kind }) }));
     // The provider's kind and MUSE's reading of the schema agree for every model.
     for (const { e } of setup) expect(analysisOf(e.ref).kind, e.ref).toBe(e.kind);
-    expect(setup.filter(x => x.s.ready)).toHaveLength(69);
+    expect(setup.filter(x => x.s.ready)).toHaveLength(72);
     const needs = setup.filter(x => !x.s.ready);
     expect(needs.every(x => x.s.missing.some(f => /^video_urls?$/.test(f)))).toBe(true);
     for (const ref of ['higgsfield/genjutsu/motion-transfer/v1.0', 'higgsfield/genjutsu/restyle/v1.0', 'kling-video/motion-control/pro', 'bytedance/seedance-2.5/video-edit'])

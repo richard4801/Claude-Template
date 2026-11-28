@@ -9,13 +9,18 @@ import { fileURLToPath } from 'node:url';
 import { CREDIT_RE, errorText, ReplicateError, SAFETY_RE } from '../replicate/client.js';
 import { analyse, type Analysis, type Kind } from './classify.js';
 import { note } from '../lib/failure.js';
+import { availabilityNote, HfLiveCatalog, type HfLiveEntry, type HfLiveOpts } from './hfCatalog.js';
 
 export type ProviderKind = 'replicate' | 'fal' | 'muapi' | 'higgsfield';
 export type Price = { basis: 'per_run' | 'per_second'; costUsd: number; source: 'provider' | 'owner' };
-export type RawModel = { ref: string; version: string | null; name: string; description: string | null; analysis: Analysis; price: Price | null };
+export type RawModel = { ref: string; version: string | null; name: string; description: string | null; analysis: Analysis; price: Price | null;
+  /** Higgsfield's live list: "available", "contact_sales", …, and the words for the owner (null = available). */
+  availability?: string | null; availabilityNote?: string | null };
 export type Page = { models: RawModel[]; nextCursor: string | null };
 export type RunStatus = { status: 'running' | 'succeeded' | 'failed' | 'canceled'; url?: string; error?: ReplicateError };
-export type Urls = { replicate: string; falPlatform: string; falQueue: string; muapi: string; higgsfield: string };
+export type Urls = { replicate: string; falPlatform: string; falQueue: string; muapi: string; higgsfield: string;
+  /** Higgsfield's live model list (public pages; null = the static catalog only). Read once, when the adapters are made. */
+  higgsfieldLive?: Omit<HfLiveOpts, 'fetchFn'> | null };
 
 export interface ProviderAdapter {
   kind: ProviderKind;
@@ -519,8 +524,10 @@ function muapiError0(status: number, text: string) {
 
 // ----------------------------------------------------------------------------------------------------------- Higgsfield
 // https://docs.higgsfield.ai (llms-full.txt) · auth `Authorization: Key <key_id>:<key_secret>` on api.higgsfield.ai only.
-// Higgsfield has NO model-list or schema API: the catalog is assets/higgsfield/catalog.json, built from the "Complete JSON
-// schema" on each model page of its docs (scripts/higgsfield-catalog.py; refresh when Higgsfield adds models). Prices
+// Higgsfield has NO keyed model-list or schema API. The list is LIVE from its public pricing page (byo/hfCatalog.ts, owner
+// 2026-11-28: new releases show up by themselves), with schemas from assets/higgsfield/catalog.json (built from the
+// "Complete JSON schema" on each docs page, scripts/higgsfield-catalog.py) or the model's public playground page; the
+// static file alone when the live list can't be read. Prices
 // come live from POST /estimate/{endpoint} (free, keyed, priced for this account). A run is POST /{endpoint} with the
 // flat input, polled at its status_url (GET /requests/{id}/status: queued, in_progress, completed, failed, nsfw,
 // canceled; result images[].url or video.url); cancel is POST /requests/{id}/cancel (queued only). Money: a prepaid USD
@@ -581,10 +588,17 @@ export class HiggsfieldAdapter implements ProviderAdapter {
   keyHint = 'An API key from console.higgsfield.ai, as KEY_ID:KEY_SECRET';
   keyUrl = 'https://console.higgsfield.ai';
   private details = new Map<string, { at: number; value: RawModel | null }>();
-  constructor(private base: () => string, private f: Fetch = fetch, private catalogFile = HIGGSFIELD_CATALOG) {}
+  /** The live list (null: the static catalog only, as in tests). */
+  readonly live: HfLiveCatalog | null;
+  constructor(private base: () => string, private f: Fetch = fetch, private catalogFile = HIGGSFIELD_CATALOG, live?: Omit<HfLiveOpts, 'fetchFn'> | null) {
+    this.live = live ? new HfLiveCatalog({ ...live, fetchFn: f }) : null;
+  }
   validRef(ref: string) { return validRef(ref) && ref.split('/').length <= 6; }
   private h(key: string) { return { authorization: `Key ${key}`, 'content-type': 'application/json', accept: 'application/json' }; }
-  private entries() { return higgsfieldCatalog(this.catalogFile); }
+  private async entries(): Promise<HfLiveEntry[]> {
+    const st = higgsfieldCatalog(this.catalogFile);
+    return this.live ? this.live.entries(st) : st.map(e => ({ ...e, schemaFrom: 'catalog' as const }));
+  }
 
   /** The free estimate of a cheap image model: 401 (or an expired/disabled key) is a refused key. */
   async validate(key: string) {
@@ -605,19 +619,26 @@ export class HiggsfieldAdapter implements ProviderAdapter {
   }
 
   /** One documented model with its schema and this account's price (cached 10 min; a missing price 30 s). */
-  private async detail(key: string, e: HfEntry): Promise<RawModel> {
-    const hit = this.details.get(e.ref);
+  private async detail(key: string, e0: HfLiveEntry): Promise<RawModel> {
+    const hit = this.details.get(e0.ref);
     if (hit?.value && Date.now() - hit.at < MUAPI_TTL) return hit.value;
+    const e = this.live ? await this.live.withSchema(e0) : e0;
     const analysis = analyse({}, e.schema as any, { category: `x-to-${e.kind}`, text: e.name });
-    const price = await dearestPrice(analysis, higgsfieldSample(e.schema, analysis), body => this.quote(key, e.ref, body));
-    const value: RawModel = { ref: e.ref, version: null, name: e.name, description: e.docs, analysis, price };
+    if (!analysis.kind) analysis.kind = e.kind; // a model whose inputs aren't published yet: its kind from the list
+    const known = e.schemaFrom !== 'none';
+    // This account's quote first; Higgsfield's public list price when there is none (a "contact sales" model).
+    const quoted = known ? await dearestPrice(analysis, higgsfieldSample(e.schema, analysis), body => this.quote(key, e.ref, body)) : null;
+    const listed: Price | null = e.listPrice ? { basis: e.listPrice.unit === 'second' ? 'per_second' : 'per_run', costUsd: e.listPrice.usd, source: 'provider' } : null;
+    const price = quoted ?? (listed && (listed.basis === 'per_run' || e.kind === 'video') ? listed : null);
+    const value: RawModel = { ref: e.ref, version: null, name: e.name, description: known ? e.docs : `Higgsfield hasn’t published this model’s inputs yet · ${e.docs}`, analysis, price,
+      availability: e.availability ?? null, availabilityNote: availabilityNote(e.availability) };
     this.details.set(e.ref, { at: price ? Date.now() : Date.now() - MUAPI_TTL + 30_000, value });
     return value;
   }
 
   async model(key: string, ref: string) {
     if (!this.validRef(ref)) return null;
-    const e = this.entries().find(x => x.ref === ref);
+    const e = (await this.entries()).find(x => x.ref === ref);
     return e ? this.detail(key, e) : null;
   }
 
@@ -625,7 +646,7 @@ export class HiggsfieldAdapter implements ProviderAdapter {
   async search(key: string, o: { q?: string; kind?: Kind; cursor?: string | null; limit: number }) {
     const off = Math.max(0, Number(o.cursor) || 0);
     const words = (o.q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-    const all = this.entries().filter(e => (!o.kind || e.kind === o.kind) && words.every(w => `${e.name} ${e.ref}`.toLowerCase().includes(w)));
+    const all = (await this.entries()).filter(e => (!o.kind || e.kind === o.kind) && words.every(w => `${e.name} ${e.ref}`.toLowerCase().includes(w)));
     const page = all.slice(off, off + o.limit);
     const models = await pool(page, 4, e => this.detail(key, e));
     return { models, nextCursor: off + o.limit < all.length ? String(off + o.limit) : null };
@@ -673,5 +694,5 @@ export class HiggsfieldAdapter implements ProviderAdapter {
 export const KINDS = ['replicate', 'fal', 'muapi', 'higgsfield'] as const satisfies readonly ProviderKind[];
 export function adapters(urls: () => Urls, f: Fetch = fetch): Record<ProviderKind, ProviderAdapter> {
   return { replicate: new ReplicateAdapter(() => urls().replicate, f), fal: new FalAdapter(() => urls(), f), muapi: new MuapiAdapter(() => urls().muapi, f),
-    higgsfield: new HiggsfieldAdapter(() => urls().higgsfield, f) };
+    higgsfield: new HiggsfieldAdapter(() => urls().higgsfield, f, HIGGSFIELD_CATALOG, urls().higgsfieldLive ?? null) };
 }

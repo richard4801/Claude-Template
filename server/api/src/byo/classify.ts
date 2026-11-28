@@ -5,7 +5,9 @@
 // the owner gives that field a fixed value before the model can be switched on.
 
 export type Kind = 'image' | 'video';
-export type Role = 'prompt' | 'negativePrompt' | 'startImage' | 'endImage' | 'referenceImages' | 'duration' | 'aspectRatio' | 'resolution' | 'seed' | 'audio' | 'width' | 'height';
+export type Role = 'prompt' | 'negativePrompt' | 'startImage' | 'endImage' | 'referenceImages' | 'duration' | 'aspectRatio' | 'resolution' | 'seed' | 'audio' | 'width' | 'height'
+  /** A source / reference video (owner 2026-11-28: custom models for Swap): MUSE fills it only in Swap, with the clip. */
+  | 'video';
 export type FieldMap = Partial<Record<Role, string>>;
 
 /** What MUSE can send this model (member-safe numbers, no field names). */
@@ -23,7 +25,7 @@ export type Analysis = {
   /** Role → the provider's field name (server only). */
   map: FieldMap;
   /** How each mapped field wants its value: a single URL or a list; a number or a string. */
-  shapes: { referenceImages?: 'array' | 'single'; duration?: 'integer' | 'number' | 'string' };
+  shapes: { referenceImages?: 'array' | 'single'; duration?: 'integer' | 'number' | 'string'; video?: 'array' | 'single' };
   /** Required fields MUSE can't fill and the model gives no default for. */
   missing: string[];
   /** Every input field name (for the owner's needs-setup view). */
@@ -33,6 +35,10 @@ export type Analysis = {
   /** The reference image(s) are required (an image-edit model: it can't make a picture from words alone). Older stored
    * analyses don't have it (byo/service.ts photoShape guesses from the model's name then). */
   refsRequired?: boolean;
+  /** The video field must be filled: the model works only on a source clip (Swap). Older analyses don't have it. */
+  videoRequired?: boolean;
+  /** The owner's choice (owner 2026-11-28): use this model for Swap (needs a video input and an image input). */
+  useForSwap?: boolean;
 };
 
 type Json = Record<string, any>;
@@ -61,7 +67,7 @@ export function resolve(root: Json, s: Json | undefined, depth = 0): Json {
 const isUri = (p: Json) => p.type === 'string' && (p.format === 'uri' || p.format === 'binary' || /url|uri/i.test(p.title ?? '') );
 const isUriArray = (p: Json, root: Json) => p.type === 'array' && isUri(resolve(root, p.items));
 
-const NAMES: Record<Exclude<Role, 'referenceImages'>, string[]> = {
+const NAMES: Record<Exclude<Role, 'referenceImages' | 'video'>, string[]> = {
   prompt: ['prompt', 'text', 'text_prompt', 'caption'],
   negativePrompt: ['negative_prompt', 'negative', 'negative_text'],
   startImage: ['start_image', 'first_frame_image', 'first_frame', 'image', 'image_url', 'input_image', 'start_image_url', 'init_image', 'first_frame_url', 'images_list'],
@@ -74,6 +80,8 @@ const NAMES: Record<Exclude<Role, 'referenceImages'>, string[]> = {
   width: ['width'],
   height: ['height'],
 };
+const VIDEO_NAMES = ['video_url', 'video_urls', 'reference_video_urls', 'reference_videos', 'reference_video', 'reference_video_url', 'source_video', 'source_video_url',
+  'input_video', 'input_video_url', 'base_video', 'motion_video_url', 'driving_video', 'video'];
 const REF_NAMES = ['reference_images', 'reference_image_urls', 'image_urls', 'input_images', 'images', 'image_input', 'ref_images', 'reference_image', 'ref_image', 'subject_reference', 'images_list'];
 
 const numList = (vals: unknown[]) => vals.map(v => Number(v)).filter(v => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
@@ -90,7 +98,7 @@ export function analyse(root: Json, input: Json | undefined, hint: { category?: 
   const names = Object.keys(props);
   const map: FieldMap = {};
   const shapes: Analysis['shapes'] = {};
-  const take = (role: Exclude<Role, 'referenceImages'>, ok: (p: Json) => boolean) => {
+  const take = (role: Exclude<Role, 'referenceImages' | 'video'>, ok: (p: Json) => boolean) => {
     const n = NAMES[role].find(x => props[x] && ok(props[x]!) && !Object.values(map).includes(x));
     if (n) map[role] = n;
   };
@@ -99,6 +107,9 @@ export function analyse(root: Json, input: Json | undefined, hint: { category?: 
   // A list of images is references; a single image is a start frame (video) or the image to work from (image models).
   const refArr = REF_NAMES.find(x => props[x] && isUriArray(props[x]!, root));
   if (refArr) { map.referenceImages = refArr; shapes.referenceImages = 'array'; }
+  // A source video (one URL or a list); its field is not "missing" for Swap (byo/service.ts setupOf), only for shots.
+  const vid = VIDEO_NAMES.find(x => props[x] && (isUri(props[x]!) || isUriArray(props[x]!, root)));
+  if (vid) { map.video = vid; shapes.video = props[vid]!.type === 'array' ? 'array' : 'single'; }
   take('startImage', p => isUri(p) || (p.type === 'string' && /image|frame/i.test(p.description ?? '')));
   take('endImage', p => isUri(p) || p.type === 'string');
   take('duration', p => ['integer', 'number', 'string'].includes(p.type) || Array.isArray(p.enum));
@@ -147,7 +158,8 @@ export function analyse(root: Json, input: Json | undefined, hint: { category?: 
   const referenceImages = !map.referenceImages ? 0 : shapes.referenceImages === 'single' ? 1 : Math.max(1, Math.min(10, Number(refItems?.maxItems) || 4));
 
   // ---- missing: required, no default, not filled by MUSE
-  const filled = new Set(Object.values(map));
+  // The video is filled only in Swap: a required one stays "missing" for shots (setupOf drops it when Swap is on).
+  const filled = new Set(Object.values(map).filter(n => n !== map.video));
   const missing = names.filter(n => required.has(n) && !filled.has(n) && props[n]!.default === undefined);
   if (!map.prompt) missing.unshift('prompt');
 
@@ -158,6 +170,7 @@ export function analyse(root: Json, input: Json | undefined, hint: { category?: 
     map, shapes, missing: [...new Set(missing)], fields: names,
     startRequired: !!map.startImage && required.has(map.startImage) && props[map.startImage]!.default === undefined,
     refsRequired: !!map.referenceImages && required.has(map.referenceImages) && props[map.referenceImages]!.default === undefined,
+    videoRequired: !!map.video && required.has(map.video) && props[map.video]!.default === undefined,
   };
 }
 

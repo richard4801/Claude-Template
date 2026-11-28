@@ -155,11 +155,16 @@ export function buildInput(m: ModelSpec, p: ShotPlan, u: MediaUrls): Record<stri
  * Bring your own provider (WS5): fills an owner-added model's inputs from the roles its schema analysis found, on top of
  * the owner's fixed values for fields MUSE can't fill. Nothing outside the schema is sent.
  */
-export function byoInput(m: ModelSpec, p: Pick<ShotPlan, 'prompt' | 'negative' | 'seconds' | 'aspect' | 'resolution' | 'seed' | 'audio'>, u: MediaUrls): Record<string, unknown> {
+export function byoInput(m: ModelSpec, p: Pick<ShotPlan, 'prompt' | 'negative' | 'seconds' | 'aspect' | 'resolution' | 'seed' | 'audio'> & { mode?: ShotPlan['mode'] }, u: MediaUrls): Record<string, unknown> {
   const b = m.byo!, map = b.analysis.map, sh = b.analysis.shapes;
   const i: Record<string, unknown> = { ...b.fixed };
   if (map.prompt) i[map.prompt] = p.prompt;
   if (map.negativePrompt && p.negative) i[map.negativePrompt] = p.negative;
+  // Swap (owner 2026-11-28, registry `edit` from byo/service.ts specOf): the clip into the video field; her picture into
+  // the start image when the model has no reference images.
+  const swap = p.mode === 'remix' && !!m.edit && !!map.video;
+  if (swap && u.videos[0]) i[map.video!] = sh.video === 'array' ? [u.videos[0]] : u.videos[0];
+  if (swap && !map.referenceImages && map.startImage && u.refs[0]) i[map.startImage] = u.refs[0];
   if (map.startImage && u.start) i[map.startImage] = u.start;
   if (map.endImage && u.end && (u.start || !map.startImage)) i[map.endImage] = u.end;
   if (map.referenceImages) {
