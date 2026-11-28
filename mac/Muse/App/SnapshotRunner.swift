@@ -1073,6 +1073,12 @@ enum SnapshotRunner {
         guard doc > viewport + 4 else { return "FITS \(name) content \(Int(doc)) <= viewport \(Int(viewport))" }
         let mid = sv.convert(NSPoint(x: sv.bounds.midX, y: sv.bounds.midY), to: nil)
         func offset() -> CGFloat { sv.contentView.bounds.origin.y }
+        // Start at the top: a page left scrolled to its end (one that overflows by only a little) can't move further down.
+        if offset() >= doc - viewport - 1 {
+            sv.contentView.scroll(to: .zero)
+            sv.reflectScrolledClipView(sv.contentView)
+            try? await Task.sleep(for: .seconds(0.3))
+        }
         // 1. Through the app, as a real event: NSApp.sendEvent runs local event monitors (a monitor that swallows
         //    scrolls makes this fail).
         let start = offset()
