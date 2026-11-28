@@ -26,6 +26,7 @@ import { byoModels, byoProviders } from './schema.js';
 import { memberRules, saveMemberRules } from '../engines/members.js';
 import { labelList, modelLabel } from '../engines/labels.js';
 import { availabilityNote } from './hfCatalog.js';
+import { PRESETS } from './presets.js';
 import { defaultUses, fitsOf, isUse, usesOf, usesView, useFit, withUses, type Use } from './uses.js';
 
 type ProviderRow = typeof byoProviders.$inferSelect;
@@ -40,7 +41,9 @@ const AddBody = z.object({ kind: z.enum(KINDS), apiKey: z.string().trim().min(8)
 /** keyEnc of a provider that runs on the server's own key (nothing stored; the key stays in the server's settings). */
 const SERVER_KEY = 'server';
 const PatchBody = z.object({ apiKey: z.string().trim().min(8).max(500).optional(), label: z.string().trim().min(1).max(60).optional() }).strict();
-const AddModelBody = z.object({ ref: z.string().trim().min(3).max(200), displayName: z.string().trim().min(1).max(60).optional() }).strict();
+const AddModelBody = z.object({ ref: z.string().trim().min(3).max(200), displayName: z.string().trim().min(1).max(60).optional(),
+  /** One click (owner 2026-11-28): set its uses and switch it on in the same call (checked as PATCH checks them). */
+  uses: z.array(z.string().max(20)).max(10).optional(), enabled: z.boolean().optional() }).strict();
 const PriceBody = z.object({ basis: z.enum(['per_run', 'per_second']), costUsd: z.number().min(0).max(50) }).strict();
 const PatchModelBody = z.object({
   enabled: z.boolean().optional(), displayName: z.string().trim().min(1).max(60).optional(), members: z.boolean().optional(),
@@ -114,7 +117,9 @@ export class ByoService {
   // ------------------------------------------------------------------------------------------- providers (owner)
   kinds() {
     // serverKey: this provider can be connected with no key pasted (it uses the account the server is already set up with).
+    // From each kind's preset (byo/presets.ts): a new preset shows up in the apps' Add-provider list by itself.
     return { kinds: KINDS.map(k => ({ kind: k, label: this.adapters[k].label, keyHint: this.adapters[k].keyHint, keyUrl: this.adapters[k].keyUrl,
+      catalog: PRESETS[k].catalog, price: PRESETS[k].price,
       ...(this.serverKey(k) ? { serverKey: true } : {}) })), keysReady: this.ready };
   }
   private async providerRow(u: AuthUser, id: string) {
@@ -275,6 +280,7 @@ export class ByoService {
       analysis: { ...withUses(m.analysis, defaultUses({ analysis: m.analysis, kind: m.analysis.kind })), availability: m.availability ?? null },
       price: m.price, priceScale: 1, createdAt: now, updatedAt: now };
     await this.ctx.db.insert(byoModels).values(row);
+    if (b.uses !== undefined || b.enabled) return this.patchModel(u, row.id, { ...(b.uses !== undefined ? { uses: b.uses } : {}), ...(b.enabled ? { enabled: true } : {}) });
     return this.modelView(row, p, await this.shown(u.studioId));
   }
   async models(u: AuthUser) {

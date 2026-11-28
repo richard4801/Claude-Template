@@ -197,6 +197,9 @@ describe('WaveSpeed against a FAKE WaveSpeed', () => {
     it('image models: their uses on by what they take; they run Photo, Outfits and Character photos end to end; a use that is off is refused', async () => {
       const edit = (await owner.req('POST', `/v1/providers/${pid}/models`, { ref: 'wavespeed-ai/qwen-image/edit-plus', displayName: 'Qwen Edit' })).body;
       expect(edit.uses.map((u: any) => [u.use, u.on])).toEqual([['photo', true], ['outfit', true], ['character', true], ['plate', true]]);
+      // Adding with uses and on in one call; a use it can't do is refused (nothing half-made is left switched on).
+      const refused = await owner.req('POST', `/v1/providers/${pid}/models`, { ref: 'wavespeed-ai/z-image/turbo', displayName: 'Turbo', uses: ['outfit'] });
+      expect([refused.status, refused.body.code]).toEqual([400, 'not_capable']);
       const turbo = (await owner.req('POST', `/v1/providers/${pid}/models`, { ref: 'wavespeed-ai/z-image/turbo', displayName: 'Turbo' })).body;
       expect(turbo.uses.map((u: any) => [u.use, u.on])).toEqual([['photo', true], ['outfit', false], ['character', false], ['plate', true]]);
       expect(turbo.uses.find((u: any) => u.use === 'outfit').why).toBe('It takes no image input, so her look can’t be kept');
@@ -226,5 +229,40 @@ describe('WaveSpeed against a FAKE WaveSpeed', () => {
       expect((await owner.req('GET', '/v1/engines?purpose=plate')).body.engines.map((e: any) => e.model)).toContain(turbo.id);
       expect((await owner.req('GET', '/v1/engines?purpose=photo')).body.engines.map((e: any) => e.model)).not.toContain(turbo.id);
     });
+  });
+});
+
+describe('the generic engine: a provider is a preset, not an adapter class', () => {
+  it('a differently-shaped API (no envelope, x-api-key, request_id, output) runs from its preset alone', async () => {
+    const { GenericAdapter } = await import('../src/byo/adapters.js');
+    const seen: { url: string; headers: Record<string, string>; body?: any }[] = [];
+    const f = (async (url: string, init: RequestInit = {}) => {
+      seen.push({ url: String(url), headers: init.headers as Record<string, string>, body: init.body ? JSON.parse(String(init.body)) : undefined });
+      const u = String(url);
+      if (u.endsWith('/me')) return Response.json({ ok: true });
+      if (u.endsWith('/catalog')) return Response.json({ items: [{ slug: 'acme/clip-1', title: 'Clip 1', kind: 't2v', input: { properties: { prompt: { type: 'string' }, seconds: { type: 'integer', minimum: 2, maximum: 8 } }, required: ['prompt'] } }] });
+      if (u.endsWith('/run/acme/clip-1')) return Response.json({ request_id: 'r1' });
+      if (u.endsWith('/jobs/r1')) return Response.json({ state: 'done', output: [{ url: 'https://cdn.acme.test/r1.mp4' }] });
+      return new Response('{}', { status: 404 });
+    }) as unknown as typeof fetch;
+    const preset = {
+      kind: 'wavespeed' as const, label: 'Acme', keyHint: 'x', keyUrl: 'https://acme.test/keys', auth: { header: 'x-api-key' as const, scheme: null },
+      catalog: 'live' as const, price: 'list' as const, engine: 'generic' as const,
+      generic: {
+        validate: { method: 'GET' as const, path: '/me', invalidStatus: [401] },
+        list: { path: '/catalog', itemsAt: 'items', idAt: 'slug', nameAt: 'title', typeAt: 'kind', typeMap: { t2v: 'video' as const }, schemaAt: 'input' },
+        mediaFields: /^$/, submit: { path: '/run/{ref}', idAt: 'request_id', idPattern: /^[a-z0-9]+$/ },
+        result: { path: '/jobs/{id}', statusAt: 'state', outputsAt: 'output', errorAt: 'error', done: ['done'], failed: ['error'], canceled: [] },
+        errors: { creditCodes: [], safetyCodes: [], serverCodes: [], creditRe: /no credit/i, keyRe: /key/i }, refStyle: 'none' as const,
+        curated: [{ id: 'acme/clip-1', name: 'Clip 1', type: 't2v', description: '', perSecUsd: 0.05, schema: {} }],
+      },
+    };
+    const ad = new GenericAdapter(preset, () => 'https://api.acme.test/v1', f);
+    expect(await ad.validate('k-123')).toBe('ok');
+    const page = await ad.search('k-123', { limit: 5 });
+    expect(page.models[0]).toMatchObject({ ref: 'acme/clip-1', analysis: { kind: 'video', map: { prompt: 'prompt', duration: 'seconds' } }, price: { basis: 'per_second', costUsd: 0.05 } });
+    const h = await ad.start('k-123', { ref: 'acme/clip-1' }, { prompt: 'x', seconds: 4 });
+    expect(await ad.get('k-123', h)).toEqual({ status: 'succeeded', url: 'https://cdn.acme.test/r1.mp4' });
+    expect(seen.every(s => s.url.startsWith('https://api.acme.test/v1/') && s.headers['x-api-key'] === 'k-123')).toBe(true);
   });
 });

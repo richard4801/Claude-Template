@@ -12,7 +12,8 @@ import { analyse, type Analysis, type Kind } from './classify.js';
 import { note } from '../lib/failure.js';
 import { availabilityNote, HfLiveCatalog, type HfLiveEntry, type HfLiveOpts } from './hfCatalog.js';
 
-export type ProviderKind = 'replicate' | 'fal' | 'muapi' | 'higgsfield' | 'wavespeed';
+import { PRESETS, type GenericSpec, type ProviderKind, type ProviderPreset } from './presets.js';
+export type { ProviderKind };
 export type Price = { basis: 'per_run' | 'per_second'; costUsd: number; source: 'provider' | 'owner' };
 export type RawModel = { ref: string; version: string | null; name: string; description: string | null; analysis: Analysis; price: Price | null;
   /** Higgsfield's live list: "available", "contact_sales", …, and the words for the owner (null = available). */
@@ -83,9 +84,9 @@ async function call(f: Fetch, kind: ProviderKind, url: string, init: RequestInit
 // every Replicate model needs the owner's per-run estimate before it can be switched on.
 export class ReplicateAdapter implements ProviderAdapter {
   kind = 'replicate' as const;
-  label = 'Replicate';
-  keyHint = 'An API token from replicate.com → Account → API tokens (starts with r8_)';
-  keyUrl = 'https://replicate.com/account/api-tokens';
+  label = PRESETS.replicate.label;
+  keyHint = PRESETS.replicate.keyHint;
+  keyUrl = PRESETS.replicate.keyUrl;
   validRef(ref: string) { return validRef(ref) && ref.split('/').length === 2; }
   constructor(private base: () => string, private f: Fetch = fetch) {}
   private h(key: string) { return { authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json' }; }
@@ -186,9 +187,9 @@ export function paidError(message: string, kind: 'refused' | 'failed') { return 
 // limits); pricing needs one, so a pricing read is the key check. Runs go through the queue (queue.fal.run).
 export class FalAdapter implements ProviderAdapter {
   kind = 'fal' as const;
-  label = 'fal.ai';
-  keyHint = 'An API key from fal.ai → Dashboard → API keys';
-  keyUrl = 'https://fal.ai/dashboard/keys';
+  label = PRESETS.fal.label;
+  keyHint = PRESETS.fal.keyHint;
+  keyUrl = PRESETS.fal.keyUrl;
   validRef(ref: string) { return validRef(ref); }
   constructor(private urls: () => Pick<Urls, 'falPlatform' | 'falQueue'>, private f: Fetch = fetch) {}
   private h(key: string) { return { authorization: `Key ${key}`, 'content-type': 'application/json', accept: 'application/json' }; }
@@ -373,9 +374,9 @@ export async function dearestPrice(a: Analysis, base: Record<string, unknown>, q
 
 export class MuapiAdapter implements ProviderAdapter {
   kind = 'muapi' as const;
-  label = 'Muapi';
-  keyHint = 'An API key from muapi.ai → Access keys';
-  keyUrl = 'https://muapi.ai/access-keys';
+  label = PRESETS.muapi.label;
+  keyHint = PRESETS.muapi.keyHint;
+  keyUrl = PRESETS.muapi.keyUrl;
   private list: { at: number; models: any[] } | null = null;
   private details = new Map<string, { at: number; value: RawModel | null }>();
   constructor(private base: () => string, private f: Fetch = fetch) {}
@@ -585,9 +586,9 @@ export function higgsfieldSample(schema: HfEntry['schema'], a: Analysis): Record
 
 export class HiggsfieldAdapter implements ProviderAdapter {
   kind = 'higgsfield' as const;
-  label = 'Higgsfield';
-  keyHint = 'An API key from console.higgsfield.ai, as KEY_ID:KEY_SECRET';
-  keyUrl = 'https://console.higgsfield.ai';
+  label = PRESETS.higgsfield.label;
+  keyHint = PRESETS.higgsfield.keyHint;
+  keyUrl = PRESETS.higgsfield.keyUrl;
   private details = new Map<string, { at: number; value: RawModel | null }>();
   /** The live list (null: the static catalog only, as in tests). */
   readonly live: HfLiveCatalog | null;
@@ -692,196 +693,194 @@ export class HiggsfieldAdapter implements ProviderAdapter {
   }
 }
 
-// ------------------------------------------------------------------------------------------------------------ WaveSpeed
-// https://wavespeed.ai/docs (read 2026-11-28; owner: MAGI-2 pay-as-you-go, Higgsfield's MAGI-2 is enterprise-only).
-// Auth `Authorization: Bearer <key>` on api.wavespeed.ai only. Every answer is an envelope {code, message, data}.
-//   GET  /api/v3/balance                        → data.balance (USD): the free key check.
-//   GET  /api/v3/models                         → data[]: model_id, name, base_price, type ("text-to-video"…), description,
-//                                                  api_schema.api_schemas[{type: "model_run", request_schema}] (keyed).
-//   POST /api/v3/model/price {model_id, input}  → data.discounted_price (USD payable for that input): the free quote.
-//   POST /api/v3/{model-id} {inputs}            → data.id, data.urls.get
-//   GET  /api/v3/predictions/{id}/result        → data.status created | processing | completed | failed | cancelled |
-//                                                  timeout | deleted; data.outputs[] (URLs); data.code / data.error.
-// Error codes (docs/error-codes): 1200 content moderation, 1400/1401 bad parameters, 1402 media not reachable, 1403
-// failed, 1407 insufficient credits, 5000/5003/5004 server; HTTP 401 bad key, 403 a key whose role can't run models (or
-// an IP restriction), 429 busy. WaveSpeed has no cancel call: a started run finishes (and is billed).
-const WS_TYPES: Record<string, Kind> = { 'text-to-video': 'video', 'image-to-video': 'video', 'video-to-video': 'video', 'reference-to-video': 'video',
-  'text-to-image': 'image', 'image-to-image': 'image' };
-const WS_KEY_RE = /api[ _-]?key|unauthori[sz]ed|invalid (access )?key/i;
-const WS_CREDIT_RE = /insufficient[ _](credits?|balance|funds)|not enough (credits?|balance)|top[ -]?up|recharge/i;
-/** Media fields WaveSpeed types as plain strings / string lists: marked as URIs so classify.ts reads them. */
-const WS_MEDIA = /^(images?|last_image|first_image|start_image|end_image|videos?|audios?|reference_(images?|videos?)|.*_(image|video|audio)s?(_urls?)?)$/;
-/**
- * The MAGI-2 endpoints, as WaveSpeed documents them (wavespeed.ai/models/sand-ai/magi-2/<mode>/llms.txt, read
- * 2026-11-28): the fallback when the model list can't be read. $0.08 per second (5 s $0.40, 30 s $2.40; references,
- * aspect and sound don't change it).
- */
-const WS_DURATIONS = Array.from({ length: 27 }, (_, i) => i + 4);
-export const WAVESPEED_CURATED: { model_id: string; name: string; type: string; description: string; perSecUsd: number; request_schema: Record<string, any> }[] = [
-  { model_id: 'sand-ai/magi-2/text-to-video', name: 'MAGI-2 · Text to video', type: 'text-to-video', perSecUsd: 0.08, description: 'Sand AI MAGI-2: 1080p video with sound from text.',
-    request_schema: { type: 'object', required: ['prompt'], properties: { prompt: { type: 'string', maxLength: 15000 },
-      aspect_ratio: { type: 'string', enum: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'], default: '16:9' },
-      duration: { type: 'integer', enum: WS_DURATIONS, default: 5 }, generate_audio: { type: 'boolean', default: true } } } },
-  { model_id: 'sand-ai/magi-2/image-to-video', name: 'MAGI-2 · Image to video', type: 'image-to-video', perSecUsd: 0.08, description: 'Sand AI MAGI-2: a first (and last) frame to 1080p video with sound.',
-    request_schema: { type: 'object', required: ['image', 'prompt'], properties: { image: { type: 'string' }, prompt: { type: 'string', maxLength: 15000 }, last_image: { type: 'string' },
-      aspect_ratio: { type: 'string', enum: ['16:9', '9:16', '1:1', '4:3', '3:4'] },
-      duration: { type: 'integer', enum: WS_DURATIONS, default: 5 }, generate_audio: { type: 'boolean', default: true } } } },
-  { model_id: 'sand-ai/magi-2/reference-to-video', name: 'MAGI-2 · Reference to video', type: 'reference-to-video', perSecUsd: 0.08,
-    description: 'Sand AI MAGI-2: 1080p video with sound from reference images (≤ 10), videos (≤ 5, 30 s together) and audio (≤ 5). Name them @image_1, @video_1 in the prompt.',
-    request_schema: { type: 'object', required: ['prompt'], properties: { prompt: { type: 'string', maxLength: 15000 },
-      images: { type: 'array', items: { type: 'string' }, maxItems: 10 }, videos: { type: 'array', items: { type: 'string' }, maxItems: 5 },
-      audios: { type: 'array', items: { type: 'string' }, maxItems: 5 },
-      aspect_ratio: { type: 'string', enum: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'], default: '16:9' },
-      duration: { type: 'integer', enum: WS_DURATIONS, default: 5 }, generate_audio: { type: 'boolean', default: true } } } },
-];
+// ------------------------------------------------------------------------------------------- the generic engine (presets)
+// One adapter for every provider whose API is the common async shape: submit → poll a result URL → output URLs. It is
+// driven entirely by the kind's preset (byo/presets.ts: paths, field paths, status words, error codes and words, media
+// fields, curated endpoints); nothing provider-specific lives here. The key is only sent to the kind's configured base URL.
+const at = (o: unknown, path: string): any => path.split('.').reduce<any>((x, k) => (x == null ? undefined : x[k]), o);
+const fill = (t: string, v: Record<string, string>) => t.replace(/\{(\w+)\}/g, (_, k) => v[k] ?? '');
 
-/** A WaveSpeed request schema as JSON Schema for classify.ts: its media strings and lists marked as URIs. */
-export function wavespeedSchema(raw: any): { type: 'object'; properties: Record<string, any>; required: string[] } {
+/** A preset's request schema as JSON Schema for classify.ts: its media strings and lists marked as URIs. */
+export function presetSchema(raw: any, media: RegExp): { type: 'object'; properties: Record<string, any>; required: string[] } {
   const props: Record<string, any> = {};
   for (const [n, v0] of Object.entries((raw?.properties ?? {}) as Record<string, any>)) {
     if (!v0 || typeof v0 !== 'object') continue;
     const v: Record<string, any> = { ...v0 };
-    if (WS_MEDIA.test(n) && v.type === 'string' && !Array.isArray(v.enum)) v.format ??= 'uri';
-    if (WS_MEDIA.test(n) && v.type === 'array') v.items = { type: 'string', ...(v.items ?? {}), format: v.items?.format ?? 'uri' };
+    if (media.test(n) && v.type === 'string' && !Array.isArray(v.enum)) v.format ??= 'uri';
+    if (media.test(n) && v.type === 'array') v.items = { type: 'string', ...(v.items ?? {}), format: v.items?.format ?? 'uri' };
     props[n] = v;
   }
   return { type: 'object', properties: props, required: Array.isArray(raw?.required) ? raw.required.filter((x: unknown) => typeof x === 'string') : [] };
 }
 
-/** A WaveSpeed refusal (HTTP status, its envelope code and words) as the suite's error kinds, said plainly. */
-export function wavespeedError(status: number, text: string) {
-  return note(wavespeedError0(status, text), { detail: text, stage: 'submit', provider: 'wavespeed' });
-}
-function wavespeedError0(status: number, text: string) {
+/** A refusal (HTTP status, the envelope's code and words) as the suite's error kinds, in the preset's words. */
+export function presetError(pr: ProviderPreset, status: number, text: string) {
+  const g = pr.generic!, L = pr.label;
   let code = 0, msg = text.slice(0, 500);
-  try { const j = JSON.parse(text) as { code?: unknown; message?: unknown; error?: unknown }; code = Number(j.code) || 0; msg = String(j.message ?? j.error ?? msg).slice(0, 300); } catch { /* plain text */ }
-  if (status === 401 || (status === 403 && WS_KEY_RE.test(msg) && !/role|member|permission/i.test(msg))) return new ReplicateError("WaveSpeed refused the studio's key", 'unavailable', status);
-  if (status === 403) return new ReplicateError(`WaveSpeed won't run models with this key (${msg.replace(/https?:\/\/\S+/g, '').trim()})`, 'unavailable', status);
-  if (status === 402 || code === 1407 || CREDIT_RE.test(msg) || WS_CREDIT_RE.test(msg)) return new ReplicateError('WaveSpeed is out of credit', 'out_of_credit', status);
-  if (code === 1200 || SAFETY_RE.test(msg)) return new ReplicateError(`WaveSpeed's content check refused the request (${msg})`, 'refused', status);
-  if (status === 429) return new ReplicateError('WaveSpeed is busy', 'rate_limited', 429);
-  if (status >= 500 || code === 5000 || code === 5003) return new ReplicateError(`WaveSpeed is having trouble (${status})`, 'unavailable', status);
-  return new ReplicateError(`WaveSpeed rejected the request (${status}: ${msg})`, 'failed', status);
+  try { const j = JSON.parse(text) as Record<string, unknown>; code = Number(at(j, g.envelope?.codeAt ?? 'code')) || 0; msg = String(j.message ?? j.error ?? j.detail ?? msg).slice(0, 300); } catch { /* plain text */ }
+  const e = (() => {
+    const role = !!g.errors.roleRe?.test(msg);
+    if (status === 401 || (status === 403 && g.errors.keyRe.test(msg) && !role)) return new ReplicateError(`${L} refused the studio's key`, 'unavailable', status);
+    if (status === 403) return new ReplicateError(`${L} won't run models with this key (${msg.replace(/https?:\/\/\S+/g, '').trim()})`, 'unavailable', status);
+    if (status === 402 || g.errors.creditCodes.includes(code) || CREDIT_RE.test(msg) || g.errors.creditRe.test(msg)) return new ReplicateError(`${L} is out of credit`, 'out_of_credit', status);
+    if (g.errors.safetyCodes.includes(code) || SAFETY_RE.test(msg)) return new ReplicateError(`${L}'s content check refused the request (${msg})`, 'refused', status);
+    if (status === 429) return new ReplicateError(`${L} is busy`, 'rate_limited', 429);
+    if (status >= 500 || g.errors.serverCodes.includes(code)) return new ReplicateError(`${L} is having trouble (${status})`, 'unavailable', status);
+    return new ReplicateError(`${L} rejected the request (${status}: ${msg})`, 'failed', status);
+  })();
+  return note(e, { detail: text, stage: 'submit', provider: pr.kind });
 }
 
-export class WaveSpeedAdapter implements ProviderAdapter {
-  kind = 'wavespeed' as const;
-  label = 'WaveSpeed';
-  keyHint = 'An API key from wavespeed.ai → Access Keys (made by an Owner, Admin or Developer)';
-  keyUrl = 'https://wavespeed.ai/accesskey';
+export class GenericAdapter implements ProviderAdapter {
+  readonly kind: ProviderKind; readonly label: string; readonly keyHint: string; readonly keyUrl: string;
+  private g: GenericSpec;
   private lists = new Map<string, { at: number; models: any[] }>();
   private details = new Map<string, { at: number; value: RawModel | null }>();
-  constructor(private base: () => string, private f: Fetch = fetch) {}
+  constructor(private pr: ProviderPreset, private base: () => string, private f: Fetch = fetch) {
+    if (!pr.generic) throw new Error(`${pr.kind} has no generic spec`);
+    this.kind = pr.kind; this.label = pr.label; this.keyHint = pr.keyHint; this.keyUrl = pr.keyUrl; this.g = pr.generic;
+  }
   validRef(ref: string) { return validRef(ref) && ref.split('/').length <= 6; }
-  /** The key goes only here, to WaveSpeed's own API host. */
-  private h(key: string) { return { authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json' }; }
-  private listKey(key: string) { return crypto.createHash('sha256').update(key).digest('hex').slice(0, 16); }
+  /** The key goes only to this kind's own base URL, in its preset's header. */
+  private h(key: string): Record<string, string> {
+    const a = this.pr.auth;
+    return { [a.header]: a.scheme ? `${a.scheme} ${key}` : key, 'content-type': 'application/json', accept: 'application/json' };
+  }
+  private url(path: string, v: Record<string, string> = {}) { return `${trim(this.base())}${fill(path, v)}`; }
+  /** The payload of an answer (inside the envelope when the kind has one) and whether the envelope says success. */
+  private open(j: unknown) {
+    const env = this.g.envelope;
+    if (!env) return { ok: true, body: j };
+    const code = at(j, env.codeAt);
+    return { ok: code === undefined || Number(code) === env.ok, body: j };
+  }
 
-  /** GET /balance: free and read-only. 401 is a bad key; 403 a key whose role can't be used here. */
   async validate(key: string) {
-    const r = await call(this.f, 'wavespeed', `${trim(this.base())}/balance`, { headers: this.h(key) });
-    if (r.status === 401 || r.status === 403) return 'invalid' as const;
-    if (!r.ok) throw new ProviderUnreachable('wavespeed', String(r.status));
+    const v = this.g.validate;
+    const r = await call(this.f, this.kind, this.url(v.path), { method: v.method, headers: this.h(key), ...(v.body ? { body: JSON.stringify(v.body) } : {}) });
+    if (v.invalidStatus.includes(r.status)) return 'invalid' as const;
+    if (!r.ok) throw new ProviderUnreachable(this.kind, String(r.status));
     return 'ok' as const;
   }
 
-  /** The account's model list (keyed; cached 10 min per key), image and video generators only; the curated MAGI-2 when it can't be read. */
-  private async catalog(key: string): Promise<any[]> {
-    const k = this.listKey(key), hit = this.lists.get(k);
+  /** The account's list (cached 10 min per key), image and video models only, plus curated endpoints it doesn't name. */
+  private async catalog(key: string): Promise<{ id: string; name: string; kind: Kind; description: string | null; schema: any }[]> {
+    const k = crypto.createHash('sha256').update(key).digest('hex').slice(0, 16), hit = this.lists.get(k);
     if (hit && Date.now() - hit.at < MUAPI_TTL) return hit.models;
-    const r = await call(this.f, 'wavespeed', `${trim(this.base())}/models`, { headers: this.h(key) }).catch(() => null);
-    const b = r?.ok ? (await r.json().catch(() => ({}))) as { data?: any[] } : {};
-    const live = (Array.isArray(b.data) ? b.data : []).filter((m: any) => typeof m?.model_id === 'string' && this.validRef(m.model_id) && WS_TYPES[String(m.type ?? '').toLowerCase()]);
-    const named = new Set(live.map((m: any) => m.model_id));
-    const models = [...live, ...WAVESPEED_CURATED.filter(c => !named.has(c.model_id))];
-    // A list that couldn't be read is retried after 30 s.
-    this.lists.set(k, { at: live.length ? Date.now() : Date.now() - MUAPI_TTL + 30_000, models });
+    const L = this.g.list;
+    let live: { id: string; name: string; kind: Kind; description: string | null; schema: any }[] = [];
+    if (L) {
+      const r = await call(this.f, this.kind, this.url(L.path), { headers: this.h(key) }).catch(() => null);
+      const j = r?.ok ? await r.json().catch(() => null) : null;
+      const items = j && this.open(j).ok ? at(j, L.itemsAt) : null;
+      live = (Array.isArray(items) ? items : []).map((m: any) => {
+        const id = at(m, L.idAt), kind = L.typeMap[String(at(m, L.typeAt) ?? '').toLowerCase()];
+        const holder = L.schemasAt ? (at(m, L.schemasAt) as any[] | undefined)?.find(x => !L.whereAt || at(x, L.whereAt) === L.whereIs) : m;
+        return { id, name: String(at(m, L.nameAt) ?? id).slice(0, 120), kind, description: L.descriptionAt ? at(m, L.descriptionAt) ?? null : null, schema: holder ? at(holder, L.schemaAt) ?? {} : {} };
+      }).filter(m => typeof m.id === 'string' && this.validRef(m.id) && !!m.kind);
+    }
+    const named = new Set(live.map(m => m.id));
+    const models = [...live, ...this.g.curated.filter(c => !named.has(c.id)).map(c => ({ id: c.id, name: c.name, kind: (L?.typeMap[c.type] ?? 'video') as Kind, description: c.description, schema: c.schema }))];
+    this.lists.set(k, { at: live.length ? Date.now() : Date.now() - MUAPI_TTL + 30_000, models }); // a list that couldn't be read: retried after 30 s
     return models;
   }
 
-  /** One quote for this account: what WaveSpeed would charge for exactly this input (discount applied), or null. */
+  /** One quote for this account (USD) for exactly this input, or null. */
   private async quote(key: string, ref: string, input: Record<string, unknown>): Promise<number | null> {
-    const r = await call(this.f, 'wavespeed', `${trim(this.base())}/model/price`, { method: 'POST', headers: this.h(key), body: JSON.stringify({ model_id: ref, input }) }).catch(() => null);
+    const q = this.g.quote;
+    if (!q) return null;
+    const r = await call(this.f, this.kind, this.url(q.path), { method: 'POST', headers: this.h(key), body: JSON.stringify({ [q.bodyIdField]: ref, [q.bodyInputField]: input }) }).catch(() => null);
     if (!r?.ok) return null;
-    const b = (await r.json().catch(() => ({}))) as { code?: unknown; data?: { discounted_price?: unknown; price?: unknown; currency?: unknown } };
-    if (b.code !== undefined && Number(b.code) !== 200) return null;
-    const c = Number(b.data?.discounted_price ?? b.data?.price);
-    return (b.data?.currency && String(b.data.currency).toUpperCase() !== 'USD') || !Number.isFinite(c) || c < 0 ? null : c;
+    const j = await r.json().catch(() => null);
+    if (!j || !this.open(j).ok) return null;
+    const cur = q.currencyAt ? at(j, q.currencyAt) : undefined;
+    const c = Number(q.usdAt.map(p => at(j, p)).find(x => x !== undefined && x !== null));
+    return (cur && String(cur).toUpperCase() !== 'USD') || !Number.isFinite(c) || c < 0 ? null : c;
   }
 
-  private async detail(key: string, m: any): Promise<RawModel> {
-    const hit = this.details.get(m.model_id);
+  private async detail(key: string, m: { id: string; name: string; kind: Kind; description: string | null; schema: any }): Promise<RawModel> {
+    const hit = this.details.get(m.id);
     if (hit?.value && Date.now() - hit.at < MUAPI_TTL) return hit.value;
-    const kind = WS_TYPES[String(m.type ?? '').toLowerCase()] ?? null;
-    const run = (m.api_schema?.api_schemas as any[] | undefined)?.find(s => s?.type === 'model_run')?.request_schema ?? m.request_schema ?? {};
-    const analysis = analyse({}, wavespeedSchema(run), { category: kind ? `x-to-${kind}` : String(m.type ?? ''), text: `${m.name ?? ''} ${m.description ?? ''}` });
-    if (!analysis.kind) analysis.kind = kind;
-    const known = WAVESPEED_CURATED.find(c => c.model_id === m.model_id);
-    const quoted = await dearestPrice(analysis, { prompt: 'x' }, body => this.quote(key, m.model_id, body));
-    const price: Price | null = quoted ?? (known ? { basis: 'per_second', costUsd: known.perSecUsd, source: 'provider' } : null);
-    const value: RawModel = { ref: m.model_id, version: null, name: String(m.name ?? m.model_id).slice(0, 120), description: m.description ?? null, analysis, price };
-    this.details.set(m.model_id, { at: price ? Date.now() : Date.now() - MUAPI_TTL + 30_000, value });
+    const analysis = analyse({}, presetSchema(m.schema, this.g.mediaFields), { category: `x-to-${m.kind}`, text: `${m.name} ${m.description ?? ''}` });
+    if (!analysis.kind) analysis.kind = m.kind;
+    const known = this.g.curated.find(c => c.id === m.id);
+    const quoted = await dearestPrice(analysis, { prompt: 'x' }, body => this.quote(key, m.id, body));
+    const price: Price | null = quoted ?? (known?.perSecUsd != null ? { basis: 'per_second', costUsd: known.perSecUsd, source: 'provider' }
+      : known?.perRunUsd != null ? { basis: 'per_run', costUsd: known.perRunUsd, source: 'provider' } : null);
+    const value: RawModel = { ref: m.id, version: null, name: m.name, description: m.description, analysis, price };
+    this.details.set(m.id, { at: price ? Date.now() : Date.now() - MUAPI_TTL + 30_000, value });
     if (this.details.size > 500) this.details.delete(this.details.keys().next().value!);
     return value;
   }
 
   async model(key: string, ref: string) {
     if (!this.validRef(ref)) return null;
-    const m = (await this.catalog(key)).find(x => x.model_id === ref);
+    const m = (await this.catalog(key)).find(x => x.id === ref);
     return m ? this.detail(key, m) : null;
   }
-
-  /** The list filtered here (every word, in the id, name, type or description). */
   async search(key: string, o: { q?: string; kind?: Kind; cursor?: string | null; limit: number }) {
     const off = Math.max(0, Number(o.cursor) || 0);
     const words = (o.q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-    const all = (await this.catalog(key)).filter(m => (!o.kind || WS_TYPES[String(m.type).toLowerCase()] === o.kind)
-      && words.every(w => `${m.model_id} ${m.name ?? ''} ${m.type ?? ''} ${m.description ?? ''}`.toLowerCase().includes(w)));
-    const page = all.slice(off, off + o.limit);
-    const models = await pool(page, 4, m => this.detail(key, m));
+    const all = (await this.catalog(key)).filter(m => (!o.kind || m.kind === o.kind) && words.every(w => `${m.id} ${m.name} ${m.kind} ${m.description ?? ''}`.toLowerCase().includes(w)));
+    const models = await pool(all.slice(off, off + o.limit), 4, m => this.detail(key, m));
     return { models, nextCursor: off + o.limit < all.length ? String(off + o.limit) : null };
   }
 
-  /** Our input URLs are public https (presigned), which WaveSpeed fetches as is (no upload). */
+  /** Our input URLs are public https (presigned), which the provider fetches as is (no upload). */
   async start(key: string, m: { ref: string }, input: Record<string, unknown>) {
-    if (!this.validRef(m.ref)) throw new ReplicateError('not a WaveSpeed model', 'failed');
-    const r = await call(this.f, 'wavespeed', `${trim(this.base())}/${m.ref}`, { method: 'POST', headers: this.h(key), body: JSON.stringify(input) }, 60_000)
+    if (!this.validRef(m.ref)) throw new ReplicateError(`not a ${this.label} model`, 'failed');
+    const r = await call(this.f, this.kind, this.url(this.g.submit.path, { ref: m.ref }), { method: 'POST', headers: this.h(key), body: JSON.stringify(input) }, 60_000)
       .catch(e => { throw e instanceof ProviderUnreachable ? note(new ReplicateError(e.message, 'unavailable'), { stage: 'submit', provider: e.kind }) : e; });
     const text = await r.text().catch(() => '');
-    let j: { code?: unknown; data?: { id?: unknown } } = {};
+    let j: unknown = null;
     try { j = JSON.parse(text); } catch { /* below */ }
+    const env = this.g.envelope, code = env && j ? Number(at(j, env.codeAt)) : NaN;
     // An error can also come back as HTTP 200 with its own envelope code.
-    if (!r.ok || (j.code !== undefined && Number(j.code) !== 200)) throw wavespeedError(r.ok ? Number(j.code) >= 500 ? 500 : 400 : r.status, text);
-    const id = j.data?.id;
-    if (typeof id !== 'string' || !id || !/^[A-Za-z0-9_-]{1,100}$/.test(id)) throw note(new ReplicateError('WaveSpeed gave no prediction id', 'failed'), { detail: text, stage: 'submit', provider: 'wavespeed' });
+    if (!r.ok || (j && !this.open(j).ok)) throw presetError(this.pr, r.ok ? (code >= 500 ? 500 : 400) : r.status, text);
+    const id = j ? at(j, this.g.submit.idAt) : null;
+    if (typeof id !== 'string' || !this.g.submit.idPattern.test(id)) throw note(new ReplicateError(`${this.label} gave no prediction id`, 'failed'), { detail: text, stage: 'submit', provider: this.kind });
     return JSON.stringify({ id });
   }
   async get(key: string, handle: string): Promise<RunStatus> {
     const { id } = JSON.parse(handle) as { id: string };
-    // Always the documented result URL on WaveSpeed's own host (never a URL from an answer: the key goes nowhere else).
-    const r = await this.f(`${trim(this.base())}/predictions/${encodeURIComponent(id)}/result`, { headers: this.h(key), signal: AbortSignal.timeout(30_000) }).catch(() => null);
-    if (r && r.status === 401) return { status: 'failed', error: new ReplicateError("WaveSpeed refused the studio's key", 'unavailable', 401) };
+    const R = this.g.result;
+    const r = await this.f(this.url(R.path, { id: encodeURIComponent(id) }), { headers: this.h(key), signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    if (r && r.status === 401) return { status: 'failed', error: new ReplicateError(`${this.label} refused the studio's key`, 'unavailable', 401) };
     if (!r || !r.ok) return { status: 'running' }; // 429 / 5xx / dropped: keep polling
-    const b = (await r.json().catch(() => ({}))) as { data?: { status?: unknown; outputs?: unknown[]; error?: unknown; code?: unknown } };
-    const d = b.data ?? {}, st = String(d.status ?? '').toLowerCase();
-    if (st === 'completed') {
-      const url = firstUrl(d.outputs ?? []);
-      return url ? { status: 'succeeded', url } : { status: 'failed', error: note(paidError('no output came back', 'failed'), { detail: errorText(d), stage: 'poll', provider: 'wavespeed' }) };
+    const j = await r.json().catch(() => ({}));
+    const st = String(at(j, R.statusAt) ?? '').toLowerCase();
+    if (R.done.includes(st)) {
+      const url = firstUrl(at(j, R.outputsAt) ?? []);
+      return url ? { status: 'succeeded', url } : { status: 'failed', error: note(paidError('no output came back', 'failed'), { detail: errorText(j), stage: 'poll', provider: this.kind }) };
     }
-    if (st === 'failed' || st === 'timeout') {
-      const code = Number(d.code) || 0, t = errorText(d.error ?? st);
-      const kind = code === 1200 || SAFETY_RE.test(t) ? 'refused' : code === 1407 || CREDIT_RE.test(t) || WS_CREDIT_RE.test(t) ? 'out_of_credit' : 'failed';
-      const words = kind === 'refused' ? `WaveSpeed's content check refused this (${t})` : kind === 'out_of_credit' ? 'WaveSpeed is out of credit' : `WaveSpeed: ${t}`;
-      return { status: 'failed', error: note(new ReplicateError(words.slice(0, 300), kind), { detail: errorText(d), stage: 'poll', provider: 'wavespeed' }) };
+    if (R.failed.includes(st)) {
+      const code = R.codeAt ? Number(at(j, R.codeAt)) || 0 : 0, t = errorText(at(j, R.errorAt) ?? st), E = this.g.errors;
+      const kind = E.safetyCodes.includes(code) || SAFETY_RE.test(t) ? 'refused' : E.creditCodes.includes(code) || CREDIT_RE.test(t) || E.creditRe.test(t) ? 'out_of_credit' : 'failed';
+      const words = kind === 'refused' ? `${this.label}'s content check refused this (${t})` : kind === 'out_of_credit' ? `${this.label} is out of credit` : `${this.label}: ${t}`;
+      return { status: 'failed', error: note(new ReplicateError(words.slice(0, 300), kind), { detail: errorText(j), stage: 'poll', provider: this.kind }) };
     }
-    if (st === 'cancelled' || st === 'canceled' || st === 'deleted') return { status: 'canceled' };
-    return { status: 'running' }; // created, processing
+    if (R.canceled.includes(st)) return { status: 'canceled' };
+    return { status: 'running' };
   }
-  /** WaveSpeed has no cancel call: the run finishes (and is billed). Nothing to send. */
-  async cancel() { /* no-op */ }
+  async cancel(key: string, handle: string) {
+    const c = this.g.cancel;
+    if (!c) return; // no cancel call: the run finishes (and is billed)
+    const { id } = JSON.parse(handle) as { id: string };
+    await this.f(this.url(c.path, { id: encodeURIComponent(id) }), { method: c.method, headers: this.h(key), signal: AbortSignal.timeout(30_000) }).catch(() => null);
+  }
 }
 
-export const KINDS = ['replicate', 'fal', 'muapi', 'higgsfield', 'wavespeed'] as const satisfies readonly ProviderKind[];
+// ------------------------------------------------------------------------------------------------------------ WaveSpeed
+// The first kind on the generic engine: everything about it is its preset (byo/presets.ts WAVESPEED).
+export class WaveSpeedAdapter extends GenericAdapter {
+  constructor(base: () => string, f: Fetch = fetch) { super(PRESETS.wavespeed, base, f); }
+}
+/** WaveSpeed's documented MAGI-2 endpoints (its preset's curated list), in the list API's shape. */
+export const WAVESPEED_CURATED = PRESETS.wavespeed.generic!.curated.map(c => ({ model_id: c.id, name: c.name, type: c.type, description: c.description, perSecUsd: c.perSecUsd ?? 0, request_schema: c.schema }));
+export const wavespeedSchema = (raw: any) => presetSchema(raw, PRESETS.wavespeed.generic!.mediaFields);
+export const wavespeedError = (status: number, text: string) => presetError(PRESETS.wavespeed, status, text);
+
+export const KINDS = ['replicate', 'fal', 'muapi', 'higgsfield', 'wavespeed'] as const satisfies readonly ProviderKind[]; // = Object.keys(PRESETS), as a tuple for zod
 export function adapters(urls: () => Urls, f: Fetch = fetch): Record<ProviderKind, ProviderAdapter> {
   return { replicate: new ReplicateAdapter(() => urls().replicate, f), fal: new FalAdapter(() => urls(), f), muapi: new MuapiAdapter(() => urls().muapi, f),
     higgsfield: new HiggsfieldAdapter(() => urls().higgsfield, f, HIGGSFIELD_CATALOG, urls().higgsfieldLive ?? null), wavespeed: new WaveSpeedAdapter(() => urls().wavespeed, f) };
