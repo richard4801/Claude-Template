@@ -38,9 +38,12 @@ export function nameFromRef(ref: string) {
   return task ? `${model} · ${prettyTask(task)}` : model;
 }
 
-/** The provider's name when it is a real one, else one made from the id (empty, or just the id again). */
+/**
+ * The provider's name when it gives one, else one made from the id (empty, or the whole id again). A bare model name
+ * (Replicate's "flux-dev") is the provider's own name and is kept.
+ */
 export function friendlyName(ref: string, name: string | null | undefined) {
   const n = (name ?? '').trim();
-  if (!n || n.toLowerCase() === ref.toLowerCase() || n.toLowerCase() === ref.split('/').pop()?.toLowerCase()) return nameFromRef(ref).slice(0, 120);
+  if (!n || n.toLowerCase() === ref.toLowerCase()) return nameFromRef(ref).slice(0, 120);
   return n.slice(0, 120);
 }

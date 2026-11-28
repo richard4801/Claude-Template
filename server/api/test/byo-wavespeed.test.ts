@@ -272,11 +272,12 @@ describe('readable names for models a provider names by their id', () => {
     expect(nameFromRef('wavespeed-ai/flux-dev')).toBe('FLUX Dev');
     expect(nameFromRef('minimax/hailuo-02')).toBe('Hailuo 02');
   });
-  it('a real name is kept; an empty one, or just the id (or its last part) again, is replaced', () => {
+  it('a real name is kept (also a bare one like Replicate’s); an empty one, or the whole id again, is replaced', () => {
     expect(friendlyName('wavespeed-ai/z-image/turbo', 'Z-Image Turbo')).toBe('Z-Image Turbo');
     expect(friendlyName('sand-ai/magi-2/reference-to-video', 'sand-ai/magi-2/reference-to-video')).toBe('MAGI-2 · Reference to Video');
     expect(friendlyName('sand-ai/magi-2/reference-to-video', ' ')).toBe('MAGI-2 · Reference to Video');
-    expect(friendlyName('acme/thing/text-to-image', 'text-to-image')).toBe('Thing · Text to Image');
+    expect(friendlyName('acme/odd-1', 'odd-1')).toBe('odd-1');
+    expect(friendlyName('acme/thing/text-to-image', 'acme/thing/text-to-image')).toBe('Thing · Text to Image');
   });
 });
 
