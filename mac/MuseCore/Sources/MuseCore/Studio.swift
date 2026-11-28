@@ -78,6 +78,8 @@ public struct Member: Codable, Hashable, Sendable, Identifiable {
     public var capPerJob: Double
     public var capPerDay: Double
     public var createdAt: Int64
+    /// The models the owner handed this member (member privacy, 2026-11-28); [] for owners and older servers.
+    public var assignedModels: [AssignedModel]
 
     public init(id: String, email: String, role: String = "member", tokens: Int = 0, usd: Double = 0, heldTokens: Int = 0, todayUsd: Double = 0, monthUsd: Double = 0,
                 lastActiveAt: Int64? = nil, disabled: Bool = false, capPerJob: Double = Pricing.perJobCap, capPerDay: Double = 10, createdAt: Int64 = 0) {
@@ -94,9 +96,13 @@ public struct Member: Codable, Hashable, Sendable, Identifiable {
         self.capPerJob = capPerJob
         self.capPerDay = capPerDay
         self.createdAt = createdAt
+        self.assignedModels = []
     }
 
-    enum CodingKeys: String, CodingKey { case id, email, role, tokens, usd, heldTokens, todayUsd, monthUsd, lastActiveAt, disabled, capPerJob, capPerDay, createdAt }
+    enum CodingKeys: String, CodingKey {
+        case id, email, role, tokens, usd, heldTokens, todayUsd, monthUsd, lastActiveAt, disabled, capPerJob, capPerDay, createdAt
+        case assignedModels
+    }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -112,9 +118,22 @@ public struct Member: Codable, Hashable, Sendable, Identifiable {
         capPerJob = c.v(.capPerJob, Pricing.perJobCap)
         capPerDay = c.v(.capPerDay, 10)
         createdAt = c.v(.createdAt, 0)
+        assignedModels = c.v(.assignedModels, [])
     }
 
     public var isOwner: Bool { role == "owner" }
+    /// The part of the email before the @, for short labels ("Made by mia").
+    public var shortName: String { email.split(separator: "@").first.map(String.init) ?? email }
+}
+
+/// A model handed to a member: its id and name (Member.assignedModels).
+public struct AssignedModel: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
 }
 
 /// PATCH /v1/members/{id}. Only the fields set are sent. `.reset` sends null: back to the studio default.

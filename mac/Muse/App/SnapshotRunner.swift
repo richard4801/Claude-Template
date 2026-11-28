@@ -187,6 +187,7 @@ enum SnapshotRunner {
             store.suite.picker = nil
             state.overlay = nil
             store.themeID = .a
+            await privacyShots(store, dir: dir)   // Member privacy (owner 2026-11-28): hand-over and Mine / Everyone
             await settingsShots(store, dir: dir)   // Settings (owner-approved redesign 2026-11-09): every section, four themes
             await outfitShots(store, dir: dir)   // Outfits: the new outfit's angles full size (owner 2026-11-08)
             await linkImportShots(store, dir: dir)   // Import a video from a link (owner 2026-11-08)   // Settings redesign (owner 2026-11-08): before and the proposed mock

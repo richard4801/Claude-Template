@@ -20,7 +20,7 @@ struct ComposerFeed: View {
     private var refreshKey: String {
         let s = store.suite
         let settled = store.jobs.filter { $0.isDone || $0.isFailed }.count
-        return "\(photo)-\(s.feedFilter.rawValue)-\(s.feedTool ?? "")-\(s.feedModel ?? "")-\(s.feedCollection ?? "")-\(store.jobs.count)-\(settled)-\(store.takes.count)-\(store.serverKey)"
+        return "\(photo)-\(s.feedFilter.rawValue)-\(s.feedTool ?? "")-\(s.feedModel ?? "")-\(s.feedCollection ?? "")-\(store.jobs.count)-\(settled)-\(store.takes.count)-\(store.serverKey)-\(store.ownerScopeQuery(.suite)?.rawValue ?? "")"
     }
 
     /// No filter beyond this composer's own tools.
@@ -105,11 +105,13 @@ struct ComposerFeed: View {
             Spacer(minLength: Space.s2)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Space.s2) {
+                    OwnerScopeSeg(screen: .suite)
                     scopeMenus
                     FeedFilterSegments()
                         .background { if SnapshotRunner.probing { ComposerBarFrame(key: "feed filter") } }
                 }
                 HStack(spacing: Space.s2) {
+                    OwnerScopeSeg(screen: .suite)
                     scopeMenus
                     FeedFilterMenu()
                         .background { if SnapshotRunner.probing { ComposerBarFrame(key: "feed filter") } }
@@ -129,7 +131,7 @@ struct ComposerFeed: View {
             FeedScopeMenu(title: "Model", allLabel: "All models", options: models, selected: store.suite.feedModel) { store.suite.feedModel = $0 }
         }
         if !store.library.collections.isEmpty {
-            FeedScopeMenu(title: "Collection", allLabel: "All takes", options: store.library.collections.map { ($0.id, $0.name) },
+            FeedScopeMenu(title: "Collection", allLabel: "All takes", options: store.library.collections.map { ($0.id, store.collectionLabel($0)) },
                           selected: store.suite.feedCollection) { store.suite.feedCollection = $0 }
         }
     }

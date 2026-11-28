@@ -140,6 +140,9 @@ public struct MuseModel: Codable, Hashable, Sendable, Identifiable {
     /// AI suite (workstream 1): her default rig, filled into the composer's rows still on Auto when she's @-mentioned
     /// (`applyDefaultRig`). nil = none. Set with `setModelDefaultRig`.
     public var defaultRig: SuiteRig?
+    /// Owner only (member privacy): the members this model is handed to, and who made it (nil from older servers).
+    public var memberIds: [String]
+    public var createdBy: String?
 
     public init(id: String, name: String, age: Int = 24, niche: String, look: String = "", neverAdd: [String] = [], slots: [SheetSlot] = [],
                 outfitIds: [String] = [], personality: String = "", notes: String = "", archived: Bool = false, archivedAt: Int64? = nil) {
@@ -155,11 +158,13 @@ public struct MuseModel: Codable, Hashable, Sendable, Identifiable {
         self.outfitIds = outfitIds
         self.personality = personality
         self.notes = notes
+        self.memberIds = []
     }
 
     enum CodingKeys: String, CodingKey {
         case id, name, age, niche, look, neverAdd, slots, outfitIds, personality, notes, archived, archivedAt
         case defaultRig // AI suite (workstream 1)
+        case memberIds, createdBy // member privacy
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -176,6 +181,8 @@ public struct MuseModel: Codable, Hashable, Sendable, Identifiable {
         archived = c.v(.archived, false)
         archivedAt = c.o(.archivedAt) ?? (c.o(.archivedAt) as Double?).map { Int64($0) }
         defaultRig = c.o(.defaultRig) // AI suite (workstream 1)
+        memberIds = c.v(.memberIds, [])
+        createdBy = c.o(.createdBy)
     }
 
     /// The sheet's filled slots (what Enhance and Dress up work on).
@@ -1123,6 +1130,8 @@ public struct ApiEvent: Codable, Sendable {
     /// `tool` events: an Enhance or Dress up run changed.
     public var tool: ToolRun?
     /// "delete": remove the item with `id` (take, job, model, template, post), or the account of `modelId` on `platform`.
+    /// Why a delete happened: "unassigned" when the owner took a model back from this member (member privacy).
+    public var reason: String?
     public var op: String?
     public var id: String?
     /// `take` events: one new or changed take (a photoshoot still made on another device, a status change).
@@ -1191,6 +1200,7 @@ public struct ApiEvent: Codable, Sendable {
         case type, job, balance, model, outfit, lora, post, takes, wallet, notice, gpu, event, warning, tool
         case op, id, take, template, account, modelId, platform, settings, member, studioBalance, prompt
         case script, clip // prompt scripts (workstream 4)
+        case reason // member privacy
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -1221,6 +1231,7 @@ public struct ApiEvent: Codable, Sendable {
         prompt = c.o(.prompt)
         script = c.o(.script)
         clip = c.o(.clip)
+        reason = c.o(.reason)
         edit = type == "edit" ? EditSessionEvent.fromApiEvent(d) : nil // Edit sessions (workstream 3)
         assist = type == "suiteAssist" ? (try? SuiteAssistEnvelope(from: d))?.assist : nil // Claude in the Suite
     }

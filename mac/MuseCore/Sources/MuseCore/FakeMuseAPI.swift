@@ -78,6 +78,8 @@ public actor FakeMuseAPI: MuseAPI {
     /// Settings → Providers in demo mode (Providers.swift).
     var demoProviders: [ProviderAccount] = []
     var demoCustomModels: [ProviderCustomModel] = []
+    /// Member privacy in demo mode (MemberPrivacy.swift): which members each model is handed to.
+    var demoModelMembers: [String: [String]] = [:]
     var engineDefaultsBox: [String: String?] = [:]
     /// AI suite (workstream 1): the Look each demo shot's takes carry (by job id), like the server's take.look.
     var suiteLooks: [String: SuiteLook] = [:]
@@ -211,7 +213,14 @@ public actor FakeMuseAPI: MuseAPI {
     public func listMembers() -> [Member] {
         let owner = Member(id: signedIn?.id ?? "u1", email: signedIn?.email ?? "you@studio.com", role: "owner", todayUsd: bal.today ?? 0, monthUsd: bal.month,
                            lastActiveAt: nowMs(), capPerDay: studio.capPerUserDay)
-        return [owner] + members
+        return [owner] + members.map(withAssigned)
+    }
+
+    /// A member with the models handed to them (Member.assignedModels).
+    private func withAssigned(_ m: Member) -> Member {
+        var x = m
+        x.assignedModels = models.filter { demoModelMembers[$0.id]?.contains(m.id) == true }.map { AssignedModel(id: $0.id, name: $0.name) }
+        return x
     }
 
     private func memberIndex(_ id: String) throws -> Int {
@@ -304,7 +313,10 @@ public actor FakeMuseAPI: MuseAPI {
 
     // MARK: Models
 
-    public func listModels() -> [MuseModel] { models.filter { !$0.archived } }
+    public func listModels() -> [MuseModel] {
+        // The owner sees who each model is handed to (member privacy).
+        models.filter { !$0.archived }.map { m in var x = m; if isOwner { x.memberIds = demoModelMembers[m.id] ?? [] }; return x }
+    }
 
     public func createModel(_ req: CreateModelRequest) throws -> MuseModel {
         let name = req.name.trimmingCharacters(in: .whitespaces)
@@ -1395,4 +1407,42 @@ public actor FakeMuseAPI: MuseAPI {
         return jobs.first { $0.id == j.id } ?? j
     }
     // End AI suite (workstream 1)
+}
+
+// MARK: Member privacy (demo mode)
+
+extension FakeMuseAPI: MemberPrivacyAPI {
+    private func privacyOwnerOnly() throws { guard isOwner else { throw ApiError("owner_only", "Only the studio owner can hand over models") } }
+
+    public func setMemberModels(_ memberId: String, modelIds: [String]) async throws -> Member {
+        try privacyOwnerOnly()
+        let i = try memberIndex(memberId)
+        let known = Set(models.map(\.id))
+        if let bad = modelIds.first(where: { !known.contains($0) }) { throw ApiError("bad_request", "modelIds: unknown model \(bad)") }
+        let want = Set(modelIds)
+        for id in known {
+            var users = demoModelMembers[id] ?? []
+            users.removeAll { $0 == memberId }
+            if want.contains(id) { users.append(memberId) }
+            demoModelMembers[id] = users.isEmpty ? nil : users
+        }
+        return withAssigned(members[i])
+    }
+
+    public func modelMembers(_ modelId: String) async throws -> [String] {
+        try privacyOwnerOnly()
+        guard models.contains(where: { $0.id == modelId }) else { throw ApiError("not_found", "Model not found") }
+        return demoModelMembers[modelId] ?? []
+    }
+
+    public func setModelMembers(_ modelId: String, userIds: [String]) async throws -> [String] {
+        try privacyOwnerOnly()
+        guard models.contains(where: { $0.id == modelId }) else { throw ApiError("not_found", "Model not found") }
+        let ids = Set(members.map(\.id))
+        if let bad = userIds.first(where: { !ids.contains($0) }) { throw ApiError("bad_request", "userIds: not a member of this studio: \(bad)") }
+        var seen = Set<String>()
+        let list = userIds.filter { seen.insert($0).inserted }
+        demoModelMembers[modelId] = list.isEmpty ? nil : list
+        return list
+    }
 }

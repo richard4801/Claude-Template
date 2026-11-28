@@ -246,6 +246,8 @@ final class AppStore {
     var wallet: Wallet?
     /// Owner only: the studio's people, settings and image engine.
     var members: [Member] = []
+    /// Member privacy: the owner's Mine / Everyone per screen (remembered on this Mac; Mine when never set).
+    var ownerScopes: [OwnerScope.Screen: OwnerScope] = [:]
     var studioSettings: StudioSettings?
     var imageEngine: ImageEngine?
     /// Owner only: the owner-loaded studio balance and its top-ups (GET /v1/studio/balance). nil on servers without it.
@@ -630,8 +632,10 @@ final class AppStore {
         do {
             async let m = api.listModels()
             async let o = api.listOutfits()
-            async let j = api.listJobs()
-            async let t = api.listTakes()
+            // Member privacy: the owner's Queue and Library each list Mine or Everyone.
+            let jobsScope = ownerScopeQuery(.queue), takesScope = ownerScopeQuery(.library)
+            async let j = api.listJobs(scope: jobsScope)
+            async let t = api.listTakes(scope: takesScope)
             async let b = api.balance()
             let (mm, oo, jj, tt, bb) = try await (m, o, j, t, b)
             // Performance (build 704): @Observable notifies on every set, even of an equal value, so a catch-up after each
@@ -716,6 +720,10 @@ final class AppStore {
             endSession(e.friendlyMessage)
         } else if e.code == "insufficient_balance" && !isMember {
             showToast(e.friendlyMessage, action: "Credit") { [weak self] in self?.go(.credits) }
+        } else if isMember && ["not_found", "http_404"].contains(e.code) && [.profile, .result].contains(screen) {
+            // Member privacy: the owner took this away while it was open.
+            go(screen == .profile ? .models : .gallery)
+            showToast(PrivacyText.notAvailable)
         } else if e.code == "engine_not_allowed" {
             // A custom model not switched on for this mode: the server's words as is, and the way to switch it on.
             showToast(e.message, action: isOwner ? "Open Settings" : nil) { [weak self] in self?.openSettings(.providers) }
@@ -753,7 +761,10 @@ final class AppStore {
             if let id = suite.photo.presetId, !templates.contains(where: { $0.id == id }) { suite.photo.presetId = nil }
             if let d = templateDetail, let t = templates.first(where: { $0.id == d.id }) { var n = t; n.recent = d.recent; templateDetail = n }
         }
-        if let id = LiveEvents.isModelDelete(e), let m = models.first(where: { $0.id == id }) {
+        if let id = LiveEvents.isModelTakenBack(e) {
+            // Member privacy: the owner took this model back. It leaves this Mac; if it's open, say so and go back.
+            modelTakenBack(id)
+        } else if let id = LiveEvents.isModelDelete(e), let m = models.first(where: { $0.id == id }) {
             dropArchived(m)
             archivedModels.removeAll { $0.id == id }
             accounts[id] = nil

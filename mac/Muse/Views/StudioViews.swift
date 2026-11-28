@@ -345,6 +345,7 @@ struct MemberRow: View {
     @State private var sendOpen = false
     @State private var backOpen = false
     @State private var capOpen = false
+    @State private var assignOpen = false
     @State private var hover = false
 
     var body: some View {
@@ -357,6 +358,23 @@ struct MemberRow: View {
                     if m.disabled { StateTag("Switched off", .caution) }
                 }
                 Text(m.lastActiveAt.map { "Active \(Self.ago($0))" } ?? "Not active yet").scaled(t.scale.caption, t.roles.ink2).lineLimit(1)
+                // Member privacy (owner 2026-11-28): the models they can use, and the checklist that changes it.
+                if !m.isOwner {
+                    HStack(spacing: Space.s2) {
+                        Ph("user-circle", 12).foregroundStyle(t.roles.ink2)
+                        Text(PrivacyText.assignedSummary(m)).scaled(t.scale.caption, m.assignedModels.isEmpty ? t.roles.ink2 : t.roles.ink).lineLimit(1)
+                        LinkText(text: "Assign models") { assignOpen = true }
+                            .popover(isPresented: $assignOpen, arrowEdge: .bottom) { AssignModelsSheet(memberId: m.id) { assignOpen = false } }
+                    }
+                    // Review mode: a popover is its own window, so the checklist is drawn in place.
+                    if SnapshotRunner.dir != nil && SnapshotRunner.state.overlay == "assign_models"
+                        && store.members.first(where: { !$0.isOwner })?.id == m.id {
+                        AssignModelsSheet(memberId: m.id) {}
+                            .background(RoundedRectangle(cornerRadius: t.radii.container).fill(t.roles.raised))
+                            .overlay(RoundedRectangle(cornerRadius: t.radii.container).stroke(t.roles.hairline))
+                            .padding(.top, Space.s2)
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
@@ -392,6 +410,8 @@ struct MemberRow: View {
                     Menu {
                         Button("Send credit…") { sendOpen = true }
                         Button("Take back credit…") { backOpen = true }.disabled(m.usd <= 0)
+                        Divider()
+                        Button("Assign models…") { assignOpen = true }
                         Divider()
                         Button("Set daily cap…") { capOpen = true }
                         Button("Use the studio's daily cap") { store.setDailyCap(m, nil) }

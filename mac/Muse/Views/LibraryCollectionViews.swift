@@ -124,7 +124,7 @@ struct LibraryCollectionBar: View {
     var body: some View {
         let current = store.library.collections.first { $0.id == store.library.galleryCollection }
         HStack(spacing: Space.s2) {
-            FeedScopeMenu(title: "Collection", allLabel: "All takes", options: store.library.collections.map { ($0.id, $0.name) },
+            FeedScopeMenu(title: "Collection", allLabel: "All takes", options: store.library.collections.map { ($0.id, store.collectionLabel($0)) },
                           selected: store.library.galleryCollection) { store.setGalleryCollection($0) }
             if let c = current, c.canEdit {
                 Button("Rename") { newName = c.name; renaming = true }

@@ -145,7 +145,7 @@ extension AppStore {
         defer { suite.feedLoading = false }
         let tools = photo ? feedTools(photo: true) : (suite.feedTool.map { [$0] } ?? feedTools(photo: false))
         let q = SuiteFeedQuery(tool: tools, status: suite.feedFilter.statuses, model: suite.feedModel, cursor: reset ? nil : suite.feedCursor,
-                               collection: suite.feedCollection)
+                               collection: suite.feedCollection, scope: ownerScopeQuery(.suite)?.rawValue)
         guard let page = try? await api.suiteFeed(q) else { return }
         if reset {
             suite.feed = page.items

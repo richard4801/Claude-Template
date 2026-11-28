@@ -130,7 +130,7 @@ extension AppStore {
     }
 
     func loadQueue() async {
-        guard let l = libraryAPI, let list = try? await l.queuedShots() else { return }
+        guard let l = libraryAPI, let list = try? await l.queuedShots(scope: ownerScopeQuery(.suite)) else { return }
         suite.queued = list
     }
 

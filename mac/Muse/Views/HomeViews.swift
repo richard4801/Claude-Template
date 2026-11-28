@@ -166,6 +166,9 @@ struct ModelGrid: View {
         let list = limit.map { Array(store.models.prefix($0)) } ?? store.models
         if store.loading && store.models.isEmpty {
             SkeletonGrid(columns: 5, count: limit ?? 5, ratio: 0.75)
+        } else if (!store.isOwner && list.isEmpty) || SnapshotRunner.state.overlay == "member_no_models" {
+            // Member privacy: a member sees only the models handed to them (and their own).
+            EmptyState("No models yet", "The studio owner can share one with you.", actionTitle: "New model") { store.go(.create) }
         } else if list.isEmpty {
             EmptyState("No models yet", "A model is a character you build from your own reference images. It keeps the same face in every photo and video.",
                        actionTitle: "New model") { store.go(.create) }
