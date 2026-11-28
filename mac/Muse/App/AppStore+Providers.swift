@@ -13,14 +13,28 @@ final class ProvidersState {
     var loadError: String?
     /// The provider whose models are listed.
     var selected: String?
+    /// The provider's model browser is open (owner 2026-11-28: open a provider → search → select → Add model).
+    var browsing = false
     var catalog: [ProviderCatalogModel] = []
+    /// Why the provider's model list didn't load (shown with Retry).
+    var catalogError: String?
     var customs: [ProviderCustomModel] = []
     var search = ""
-    /// "all" | "video" | "image" | "on".
+    /// "all" | "video" | "image".
     var filter = "all"
     var loadingModels = false
-    /// The add-a-key form: open, its provider, whether it replaces a provider's key, and the key being typed (never stored).
+    /// The browser's selected model (its ref) and the Use-for ticks Add model will send.
+    var selectedRef: String?
+    var pendingUses: Set<String> = []
+    /// Your models: the selected added model (its id).
+    var selectedModel: String?
+    /// Adding a model or saving its uses right now; and the inspector's plain error.
+    var busy = false
+    var inspectorError: String?
+    /// The Add provider sheet: open, its step (1 the provider, 2 the key), whether it replaces a provider's key, the
+    /// provider, and the key being typed (never stored).
     var adding = false
+    var addStep = 1
     var addKind = "replicate"
     var replacing: String?
     var keyText = ""
@@ -42,7 +56,7 @@ extension AppStore {
             s.accounts = accounts.providers
             s.keysReady = kinds.keysReady && accounts.keysReady
             s.loadError = nil
-            if s.selected == nil || !s.accounts.contains(where: { $0.id == s.selected }) { s.selected = s.accounts.first?.id }
+            if let sel = s.selected, !s.accounts.contains(where: { $0.id == sel }) { s.selected = nil; s.browsing = false }
             if s.addKind.isEmpty || !s.kinds.contains(where: { $0.kind == s.addKind }) { s.addKind = s.kinds.first?.kind ?? "replicate" }
         } catch let e as ApiError where e.code == "not_found" || e.code == "http_404" {
             s.loadError = "This server doesn't support your own providers yet."
@@ -53,30 +67,70 @@ extension AppStore {
         await loadProviderModels()
     }
 
-    /// The selected provider's models (the search and filter applied) and the studio's custom models.
+    /// The studio's added models (Your models) and, while the browser is open, the provider's catalog (search and
+    /// filter applied).
     func loadProviderModels() async {
         let s = providersState
-        guard let api = providersAPI, let id = s.selected else { s.catalog = []; return }
+        guard let api = providersAPI else { return }
+        if let c = try? await api.customModels() { s.customs = c }
+        guard s.browsing, let id = s.selected else { return }
         s.loadingModels = true
         defer { s.loadingModels = false }
         do {
-            let query = s.search
             let kind: String? = s.filter == "video" || s.filter == "image" ? s.filter : nil
-            async let page = api.providerModels(id, query: query, kind: kind, cursor: nil)
-            async let mine = api.customModels()
-            let (p, c) = try await (page, mine)
+            let p = try await api.providerModels(id, query: s.search, kind: kind, cursor: nil)
             guard s.selected == id else { return }
             s.catalog = p.models
-            s.customs = c
+            s.catalogError = nil
+            if let ref = s.selectedRef, !p.models.contains(where: { $0.ref == ref }) { s.selectedRef = nil }
         } catch {
-            showToast(ProviderText.message(error))
+            guard s.selected == id else { return }
+            s.catalog = []
+            s.catalogError = ProviderText.message(error)
         }
+    }
+
+    /// Opens a provider's model browser.
+    func openProviderBrowser(_ id: String) {
+        let s = providersState
+        if s.selected != id { s.catalog = []; s.selectedRef = nil; s.search = "" }
+        s.selected = id
+        s.browsing = true
+        s.catalogError = nil
+        s.inspectorError = nil
+        s.selectedModel = nil
+        Task { await loadProviderModels() }
+    }
+
+    func closeProviderBrowser() {
+        let s = providersState
+        s.browsing = false
+        s.selectedRef = nil
+        s.inspectorError = nil
+    }
+
+    /// A catalog row selected: the inspector shows it, its Use-for ticks as the server suggests (or as added).
+    func selectCatalogModel(_ m: ProviderCatalogModel) {
+        let s = providersState
+        s.selectedRef = m.ref
+        s.inspectorError = nil
+        let uses = customModel(for: m)?.uses ?? m.uses
+        s.pendingUses = Set(ProviderUse.onIds(uses))
+    }
+
+    /// Your models: a row selected (nil closes the inspector).
+    func selectCustomModel(_ id: String?) {
+        let s = providersState
+        s.selectedModel = id
+        s.inspectorError = nil
     }
 
     func openProviderForm(replacing id: String? = nil) {
         let s = providersState
         s.replacing = id
         if let id, let p = s.accounts.first(where: { $0.id == id }) { s.addKind = p.kind }
+        // Replacing a key goes straight to the key; adding starts with the provider list.
+        s.addStep = id == nil ? 1 : 2
         s.keyText = ""
         s.formError = nil
         s.adding = true
@@ -85,9 +139,19 @@ extension AppStore {
     func closeProviderForm() {
         let s = providersState
         s.adding = false
+        s.addStep = 1
         s.keyText = ""
         s.replacing = nil
         s.formError = nil
+    }
+
+    /// The sheet's step 1: a provider picked.
+    func pickProviderKind(_ kind: String) {
+        let s = providersState
+        s.addKind = kind
+        s.formError = nil
+        s.keyText = ""
+        s.addStep = 2
     }
 
     /// Saves the key (checked by the server first). The typed key is cleared whatever happens.
@@ -110,12 +174,15 @@ extension AppStore {
                 } else {
                     p = try await api.addProvider(kind: s.addKind, apiKey: useServerKey ? "" : key, label: nil)
                 }
+                let replaced = s.replacing != nil
                 s.adding = false
+                s.addStep = 1
                 s.replacing = nil
                 s.formError = nil
-                s.selected = p.id
                 showToast(useServerKey ? "\(p.label) connected" : "\(p.label) key saved, ending \(p.keyLast4.replacingOccurrences(of: "…", with: ""))")
                 await loadProviders()
+                // A new provider opens on its models: the next step is to pick one.
+                if !replaced { openProviderBrowser(p.id) }
             } catch {
                 s.formError = ProviderText.message(error)
             }
@@ -129,6 +196,7 @@ extension AppStore {
                 try await api.removeProvider(p.id)
                 showToast("\(p.label) removed. Its models left the AI Suite.")
                 providersState.selected = nil
+                providersState.browsing = false
                 await loadProviders()
                 await loadEngines(force: true)
             } catch {
@@ -144,40 +212,62 @@ extension AppStore {
         return s.customs.first { $0.ref == m.ref && $0.providerId == s.selected }
     }
 
-    /// On: added (if needed) and switched on; off: switched off. Enabled models join the Suite's model picker.
-    func setProviderModel(_ m: ProviderCatalogModel, on: Bool) {
+    /// Add model (one call): adds it with the ticked uses and switches it on when it's set up. A model that still needs
+    /// setting up is added switched off; its setup lines show under Your models.
+    func addCatalogModel(_ m: ProviderCatalogModel) {
         let s = providersState
-        guard let api = providersAPI, let pid = s.selected else { return }
+        guard let api = providersAPI, let pid = s.selected, !s.busy else { return }
+        let uses = m.uses.map(\.use).filter(s.pendingUses.contains)
+        s.busy = true
+        s.inspectorError = nil
         Task {
+            defer { s.busy = false }
             do {
-                var c = customModel(for: m)
-                if c == nil, on { c = try await api.addProviderModel(pid, ref: m.ref, displayName: nil) }
-                if let c { _ = try await api.updateCustomModel(c.id, enabled: on, displayName: nil) }
+                let c = try await api.addProviderModel(pid, ref: m.ref, displayName: nil, uses: m.uses.isEmpty ? nil : uses, enabled: m.ready && (m.uses.isEmpty || !uses.isEmpty))
+                let modes = ProviderUse.summary(c.uses)
+                showToast(c.needsSetup ? "\(c.shownName) added · it needs setting up" : modes.isEmpty ? "\(c.shownName) added" : "\(c.shownName) added · \(modes)")
                 await loadProviderModels()
                 await loadProviders()
                 await loadEngines(force: true)
             } catch {
-                showToast(ProviderText.message(error))
-                await loadProviderModels()
+                s.inspectorError = ProviderText.message(error)
             }
         }
     }
 
-    /// "Use for Swap" on an added model (owner 2026-11-28: "add models I want to use for a swap" in Settings). Shown at
-    /// once; on failure it goes back and the server's reason is shown in plain words. A Swap model then appears in
-    /// Swap's model list by itself.
-    func setProviderSwap(_ m: ProviderCatalogModel, on: Bool) {
+    /// Use for (owner 2026-11-28): an added model's mode ticked or unticked. Shown at once; on failure it goes back and
+    /// the server's reason shows in plain words. The model then appears in (or leaves) that mode's picker by itself.
+    func setModelUse(_ c: ProviderCustomModel, use: String, on: Bool) {
         let s = providersState
-        guard let api = providersAPI, let c = customModel(for: m), let i = s.customs.firstIndex(where: { $0.id == c.id }) else { return }
+        guard let api = providersAPI, let i = s.customs.firstIndex(where: { $0.id == c.id }) else { return }
         let before = s.customs[i]
         var next = before
-        next.swap = ProviderSwapFit(capable: before.swap?.capable ?? true, why: before.swap?.why, on: on)
+        next.uses = before.uses.map { (u: ProviderUse) -> ProviderUse in var x = u; if x.use == use { x.on = on }; return x }
         s.customs[i] = next
+        s.inspectorError = nil
         Task {
             do {
-                let saved = try await api.updateCustomModel(c.id, enabled: nil, displayName: nil, swap: on)
+                let saved = try await api.updateCustomModel(c.id, enabled: nil, displayName: nil, swap: nil, uses: ProviderUse.onIds(next.uses))
                 if let j = s.customs.firstIndex(where: { $0.id == saved.id }) { s.customs[j] = saved }
-                await loadProviderModels() // a model that needs a source video becomes ready once it's a Swap model
+                await loadEngines(force: true)
+            } catch {
+                if let j = s.customs.firstIndex(where: { $0.id == before.id }) { s.customs[j] = before }
+                s.inspectorError = ProviderText.message(error)
+            }
+        }
+    }
+
+    /// An added model switched on or off (optimistic, rolled back with the plain error).
+    func setCustomModelEnabled(_ c: ProviderCustomModel, on: Bool) {
+        let s = providersState
+        guard let api = providersAPI, let i = s.customs.firstIndex(where: { $0.id == c.id }) else { return }
+        let before = s.customs[i]
+        s.customs[i].enabled = on
+        Task {
+            do {
+                let saved = try await api.updateCustomModel(c.id, enabled: on, displayName: nil)
+                if let j = s.customs.firstIndex(where: { $0.id == saved.id }) { s.customs[j] = saved }
+                await loadProviders()
                 await loadEngines(force: true)
             } catch {
                 if let j = s.customs.firstIndex(where: { $0.id == before.id }) { s.customs[j] = before }
@@ -186,19 +276,31 @@ extension AppStore {
         }
     }
 
-    func renameProviderModel(_ m: ProviderCatalogModel, to name: String) {
-        let s = providersState
-        guard let api = providersAPI, let pid = s.selected else { return }
+    func renameCustomModel(_ c: ProviderCustomModel, to name: String) {
+        guard let api = providersAPI else { return }
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !n.isEmpty else { return }
+        guard !n.isEmpty, n != c.displayName else { return }
         Task {
             do {
-                if let c = customModel(for: m) {
-                    _ = try await api.updateCustomModel(c.id, enabled: nil, displayName: n)
-                } else {
-                    _ = try await api.addProviderModel(pid, ref: m.ref, displayName: n)
-                }
+                _ = try await api.updateCustomModel(c.id, enabled: nil, displayName: n)
                 await loadProviderModels()
+                await loadEngines(force: true)
+            } catch {
+                showToast(ProviderText.message(error))
+            }
+        }
+    }
+
+    func removeCustomModel(_ c: ProviderCustomModel) {
+        guard let api = providersAPI else { return }
+        let s = providersState
+        Task {
+            do {
+                try await api.removeCustomModel(c.id)
+                if s.selectedModel == c.id { s.selectedModel = nil }
+                showToast("\(c.shownName) removed")
+                await loadProviderModels()
+                await loadProviders()
                 await loadEngines(force: true)
             } catch {
                 showToast(ProviderText.message(error))

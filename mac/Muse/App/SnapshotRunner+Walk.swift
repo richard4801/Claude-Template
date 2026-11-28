@@ -122,7 +122,7 @@ extension SnapshotRunner {
         let settingsDeny = ["Sign out", "Remove", "Revoke", "Fail next render", "Reload", "Test connection", "Reconnect", "Use the MUSE server",
                             "Sound and banners", "Open System Settings", "Setup guide", "Where to find", "How to install", "Run Blender", "New token",
                             "Theme:", "Show advanced settings", "Send a test notification", "Invite someone", "Add credit", "Open credit", "Copy",
-                            "Install Claude Code", "Open claude.ai", "Sign in", "Use this engine"]
+                            "Install Claude Code", "Open claude.ai", "Sign in", "Use this engine", "Rename", "Get a key"]
         let sectionTitles = Set(SettingsSection.allCases.map(\.title))
         for section in SettingsSection.allCases {
             // Advanced: every control changes the server or the data (all skipped), so the walk checks it opens.
@@ -132,6 +132,7 @@ extension SnapshotRunner {
                              isOpen: { store.screen == .settings && store.settingsSection == section },
                              note: note)
             store.closeProviderForm()
+            store.closeProviderBrowser()
             store.settingsPrompts = false
         }
         UserDefaults.standard.set(false, forKey: "showAdvancedSettings")

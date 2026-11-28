@@ -716,6 +716,9 @@ final class AppStore {
             endSession(e.friendlyMessage)
         } else if e.code == "insufficient_balance" && !isMember {
             showToast(e.friendlyMessage, action: "Credit") { [weak self] in self?.go(.credits) }
+        } else if e.code == "engine_not_allowed" {
+            // A custom model not switched on for this mode: the server's words as is, and the way to switch it on.
+            showToast(e.message, action: isOwner ? "Open Settings" : nil) { [weak self] in self?.openSettings(.providers) }
         } else {
             showToast(e.friendlyMessage)
         }

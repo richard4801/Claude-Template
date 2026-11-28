@@ -12,17 +12,36 @@ public struct ProviderKind: Decodable, Hashable, Sendable, Identifiable {
     public var keyUrl: String?
     /// The server already has an account for this provider (Higgsfield): it connects with no key to paste.
     public var serverKey: Bool
+    /// "live" | "live+docs": where its model list comes from (nil from an older server).
+    public var catalog: String?
+    /// "quote" | "quote+list" | "list": where its prices come from.
+    public var price: String?
     public var id: String { kind }
 
-    public init(kind: String, label: String, keyHint: String? = nil, keyUrl: String? = nil, serverKey: Bool = false) {
+    public init(kind: String, label: String, keyHint: String? = nil, keyUrl: String? = nil, serverKey: Bool = false, catalog: String? = nil, price: String? = nil) {
         self.kind = kind
         self.label = label
         self.keyHint = keyHint
         self.keyUrl = keyUrl
         self.serverKey = serverKey
+        self.catalog = catalog
+        self.price = price
     }
 
-    enum CodingKeys: String, CodingKey { case kind, label, keyHint, keyUrl, serverKey }
+    /// The add sheet's line under the provider's name ("Live model list · published prices").
+    public var sourceLine: String {
+        var parts: [String] = []
+        if catalog != nil { parts.append("Live model list") }
+        switch price {
+        case "list": parts.append("published prices")
+        case "quote", "quote+list": parts.append("priced per run by the provider")
+        default: break
+        }
+        if serverKey { parts.append("studio account available") }
+        return parts.joined(separator: " · ")
+    }
+
+    enum CodingKeys: String, CodingKey { case kind, label, keyHint, keyUrl, serverKey, catalog, price }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         kind = try c.decode(String.self, forKey: .kind)
@@ -30,7 +49,47 @@ public struct ProviderKind: Decodable, Hashable, Sendable, Identifiable {
         keyHint = c.o(.keyHint)
         keyUrl = c.o(.keyUrl)
         serverKey = c.v(.serverKey, false)
+        catalog = c.o(.catalog)
+        price = c.o(.price)
     }
+}
+
+/// One MUSE mode a model can be used for (server byo/uses.ts): the id, the server's label and detail, whether it's on,
+/// and whether the model can serve it (why not, in plain words).
+public struct ProviderUse: Decodable, Hashable, Sendable, Identifiable {
+    /// shot | swap | extend | photo | outfit | character | plate.
+    public var use: String
+    public var label: String
+    public var detail: String
+    public var on: Bool
+    public var capable: Bool
+    public var why: String?
+    public var id: String { use }
+
+    public init(use: String, label: String, detail: String = "", on: Bool = false, capable: Bool = true, why: String? = nil) {
+        self.use = use
+        self.label = label
+        self.detail = detail
+        self.on = on
+        self.capable = capable
+        self.why = why
+    }
+
+    enum CodingKeys: String, CodingKey { case use, label, detail, on, capable, why }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        use = try c.decode(String.self, forKey: .use)
+        label = c.v(.label, use.capitalized)
+        detail = c.v(.detail, "")
+        on = c.v(.on, false)
+        capable = c.v(.capable, true)
+        why = c.o(.why)
+    }
+
+    /// "Shot, Swap": the uses that are on, in the server's order.
+    public static func summary(_ uses: [ProviderUse]) -> String { uses.filter(\.on).map(\.label).joined(separator: ", ") }
+    /// The ids that are on (what POST / PATCH send).
+    public static func onIds(_ uses: [ProviderUse]) -> [String] { uses.filter(\.on).map(\.use) }
 }
 
 public struct ProviderAccount: Decodable, Hashable, Sendable, Identifiable {
@@ -134,6 +193,8 @@ public struct ProviderCatalogModel: Decodable, Hashable, Sendable, Identifiable 
     public var availabilityNote: String?
     public var takesVideo: Bool
     public var swap: ProviderSwapFit?
+    /// Every mode it could be used for, `on` for the ones adding it switches on (the server's defaults).
+    public var uses: [ProviderUse]
     public var id: String { ref }
     /// Shown as a quiet badge when it isn't simply available; the model can still be added.
     public var availabilityBadge: String? {
@@ -143,7 +204,7 @@ public struct ProviderCatalogModel: Decodable, Hashable, Sendable, Identifiable 
 
     public init(ref: String, name: String, description: String? = nil, kind: String? = nil, missing: [String] = [], ready: Bool = true,
                 price: ProviderPrice? = nil, added: Added? = nil, availability: String? = nil, availabilityNote: String? = nil,
-                takesVideo: Bool = false, swap: ProviderSwapFit? = nil) {
+                takesVideo: Bool = false, swap: ProviderSwapFit? = nil, uses: [ProviderUse] = []) {
         self.ref = ref
         self.name = name
         self.description = description
@@ -156,9 +217,10 @@ public struct ProviderCatalogModel: Decodable, Hashable, Sendable, Identifiable 
         self.availabilityNote = availabilityNote
         self.takesVideo = takesVideo
         self.swap = swap
+        self.uses = uses
     }
 
-    enum CodingKeys: String, CodingKey { case ref, name, description, kind, missing, ready, price, added, availability, availabilityNote, takesVideo, swap }
+    enum CodingKeys: String, CodingKey { case ref, name, description, kind, missing, ready, price, added, availability, availabilityNote, takesVideo, swap, uses }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         ref = try c.decode(String.self, forKey: .ref)
@@ -173,6 +235,7 @@ public struct ProviderCatalogModel: Decodable, Hashable, Sendable, Identifiable 
         availabilityNote = c.o(.availabilityNote)
         takesVideo = c.v(.takesVideo, false)
         swap = c.o(.swap)
+        uses = c.v(.uses, [])
     }
 }
 
@@ -219,10 +282,20 @@ public struct ProviderCustomModel: Decodable, Hashable, Sendable, Identifiable {
     public var swap: ProviderSwapFit?
     /// "Use for Swap" is on.
     public var swapOn: Bool { swap?.on == true }
+    /// The server's name for it with its provider ("MAGI-2 · WaveSpeed"); nil from an older server.
+    public var label: String?
+    /// Its modes, each on or off, with what it can't do and why.
+    public var uses: [ProviderUse]
+    /// Why it can't be switched on yet, in plain lines (needs_setup).
+    public var setup: [String]
+    /// The name shown in Settings: the server's label, else the display name.
+    public var shownName: String { label ?? displayName }
+    public var needsSetup: Bool { status == "needs_setup" }
 
     public init(id: String, providerId: String, providerKind: String = "", ref: String, providerName: String = "", displayName: String, kind: String = "video",
                 enabled: Bool = false, members: Bool = false, status: String = "ready", missing: [String] = [], price: ProviderPrice? = nil,
-                availability: String? = nil, availabilityNote: String? = nil, takesVideo: Bool = false, swap: ProviderSwapFit? = nil) {
+                availability: String? = nil, availabilityNote: String? = nil, takesVideo: Bool = false, swap: ProviderSwapFit? = nil,
+                label: String? = nil, uses: [ProviderUse] = [], setup: [String] = []) {
         self.id = id
         self.providerId = providerId
         self.providerKind = providerKind
@@ -239,10 +312,14 @@ public struct ProviderCustomModel: Decodable, Hashable, Sendable, Identifiable {
         self.availabilityNote = availabilityNote
         self.takesVideo = takesVideo
         self.swap = swap
+        self.label = label
+        self.uses = uses
+        self.setup = setup
     }
 
     enum CodingKeys: String, CodingKey {
         case id, providerId, providerKind, ref, providerName, displayName, kind, enabled, members, status, missing, price, availability, availabilityNote, takesVideo, swap
+        case label, uses, setup
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -262,6 +339,9 @@ public struct ProviderCustomModel: Decodable, Hashable, Sendable, Identifiable {
         availabilityNote = c.o(.availabilityNote)
         takesVideo = c.v(.takesVideo, false)
         swap = c.o(.swap)
+        label = c.o(.label)
+        uses = c.v(.uses, [])
+        setup = c.v(.setup, [])
     }
 }
 
@@ -324,15 +404,22 @@ public protocol ProvidersAPI: Sendable {
     func replaceProviderKey(_ id: String, apiKey: String) async throws -> ProviderAccount
     func removeProvider(_ id: String) async throws
     func providerModels(_ id: String, query: String, kind: String?, cursor: String?) async throws -> ProviderCatalogPage
-    func addProviderModel(_ id: String, ref: String, displayName: String?) async throws -> ProviderCustomModel
+    /// Adds the model; `uses` and `enabled` set its modes and switch it on in the same call (nil: the server's defaults, off).
+    func addProviderModel(_ id: String, ref: String, displayName: String?, uses: [String]?, enabled: Bool?) async throws -> ProviderCustomModel
     func customModels() async throws -> [ProviderCustomModel]
-    func updateCustomModel(_ id: String, enabled: Bool?, displayName: String?, swap: Bool?) async throws -> ProviderCustomModel
+    func updateCustomModel(_ id: String, enabled: Bool?, displayName: String?, swap: Bool?, uses: [String]?) async throws -> ProviderCustomModel
     func removeCustomModel(_ id: String) async throws
 }
 
 public extension ProvidersAPI {
+    func addProviderModel(_ id: String, ref: String, displayName: String?) async throws -> ProviderCustomModel {
+        try await addProviderModel(id, ref: ref, displayName: displayName, uses: nil, enabled: nil)
+    }
     func updateCustomModel(_ id: String, enabled: Bool?, displayName: String?) async throws -> ProviderCustomModel {
-        try await updateCustomModel(id, enabled: enabled, displayName: displayName, swap: nil)
+        try await updateCustomModel(id, enabled: enabled, displayName: displayName, swap: nil, uses: nil)
+    }
+    func updateCustomModel(_ id: String, enabled: Bool?, displayName: String?, swap: Bool?) async throws -> ProviderCustomModel {
+        try await updateCustomModel(id, enabled: enabled, displayName: displayName, swap: swap, uses: nil)
     }
 }
 
@@ -358,6 +445,16 @@ public enum ProviderText {
         return p.basis == "per_second" ? v + "/s" : v
     }
 
+    /// The browser's price: "$0.08/s", "$0.04 per image", "$0.25 per run" (cents when exact, else tenths of a cent);
+    /// "" when unknown.
+    public static func priceLine(_ p: ProviderPrice?, kind: String?) -> String {
+        guard let p else { return "" }
+        let cents = p.costUsd * 100
+        let v = abs(cents - cents.rounded()) < 0.0001 ? String(format: "$%.2f", p.costUsd) : String(format: "$%.3f", p.costUsd)
+        if p.basis == "per_second" { return v + "/s" }
+        return v + (kind == "image" ? " per image" : " per run")
+    }
+
     /// The server's errors in plain words.
     public static func message(_ e: Error) -> String {
         guard let a = e as? ApiError else { return e.localizedDescription }
@@ -366,6 +463,8 @@ public enum ProviderText {
         case "provider_keys_unavailable": return "Provider keys aren't set up on the server yet."
         case "provider_unreachable": return "Couldn't reach the provider just now. Try again in a minute."
         case "not_swappable": return a.message.isEmpty ? "This model can't be used for Swap." : a.message
+        case "not_capable": return a.message.isEmpty ? "This model can't be used for that." : a.message
+        case "engine_not_allowed": return a.message
         case "needs_setup":
             // A model that needs a source video only runs as a Swap model.
             if a.message.localizedCaseInsensitiveContains("source video") || a.message.localizedCaseInsensitiveContains("Use for Swap") {
@@ -384,9 +483,10 @@ extension HTTPMuseAPI: ProvidersAPI {
     /// apiKey nil: connect with the server's own account (kinds with serverKey).
     private struct AddBody: Encodable { var kind: String; var apiKey: String?; var label: String? }
     private struct KeyBody: Encodable { var apiKey: String }
-    private struct RefBody: Encodable { var ref: String; var displayName: String? }
+    /// POST v1/providers/{id}/models: add, set its uses and switch it on in one call (only what's given is sent).
+    struct RefBody: Encodable, Equatable { var ref: String; var displayName: String?; var uses: [String]?; var enabled: Bool? }
     /// PATCH v1/providers/models/{id}: only the fields given are sent.
-    struct ModelPatch: Encodable, Equatable { var enabled: Bool?; var displayName: String?; var swap: Bool? }
+    struct ModelPatch: Encodable, Equatable { var enabled: Bool?; var displayName: String?; var swap: Bool?; var uses: [String]? }
 
     public func providerKinds() async throws -> ProviderKindsList { try await suiteCall("GET", "v1/providers/kinds") }
     public func providers() async throws -> ProviderAccountsList { try await suiteCall("GET", "v1/providers") }
@@ -403,16 +503,17 @@ extension HTTPMuseAPI: ProvidersAPI {
             + (kind.map { [URLQueryItem(name: "kind", value: $0)] } ?? []) + (cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? [])
         return try await suiteCall("GET", "v1/providers/\(Self.pathId(id))/models?\(q.percentEncodedQuery ?? "")")
     }
-    public func addProviderModel(_ id: String, ref: String, displayName: String?) async throws -> ProviderCustomModel {
-        try await suiteCall("POST", "v1/providers/\(Self.pathId(id))/models", body: try JSONEncoder().encode(RefBody(ref: ref, displayName: displayName)))
+    public func addProviderModel(_ id: String, ref: String, displayName: String?, uses: [String]?, enabled: Bool?) async throws -> ProviderCustomModel {
+        try await suiteCall("POST", "v1/providers/\(Self.pathId(id))/models",
+                            body: try JSONEncoder().encode(RefBody(ref: ref, displayName: displayName, uses: uses, enabled: enabled)))
     }
     public func customModels() async throws -> [ProviderCustomModel] {
         let l: CustomModelList = try await suiteCall("GET", "v1/providers/models")
         return l.models
     }
-    public func updateCustomModel(_ id: String, enabled: Bool?, displayName: String?, swap: Bool?) async throws -> ProviderCustomModel {
+    public func updateCustomModel(_ id: String, enabled: Bool?, displayName: String?, swap: Bool?, uses: [String]?) async throws -> ProviderCustomModel {
         try await suiteCall("PATCH", "v1/providers/models/\(Self.pathId(id))",
-                            body: try JSONEncoder().encode(ModelPatch(enabled: enabled, displayName: displayName, swap: swap)))
+                            body: try JSONEncoder().encode(ModelPatch(enabled: enabled, displayName: displayName, swap: swap, uses: uses)))
     }
     public func removeCustomModel(_ id: String) async throws { try await suiteSend("DELETE", "v1/providers/models/\(Self.pathId(id))") }
 
@@ -424,29 +525,89 @@ extension HTTPMuseAPI: ProvidersAPI {
 
 // MARK: Demo mode
 
-/// Demo mode's provider catalogs (no provider is called; nothing is spent).
+/// Demo mode's provider catalogs (no provider is called; nothing is spent). They show every state the Settings screen has:
+/// a Swap model (MAGI-2 on WaveSpeed), a mode a model can't serve (with why), a sales-access badge and a model that
+/// needs setting up.
 public enum DemoProviders {
-    public static let kinds = [ProviderKind(kind: "replicate", label: "Replicate", keyHint: "r8_…", keyUrl: "https://replicate.com/account/api-tokens"),
-                               ProviderKind(kind: "fal", label: "fal", keyHint: "Key ID:Secret", keyUrl: "https://fal.ai/dashboard/keys"),
-                               ProviderKind(kind: "muapi", label: "Muapi", keyHint: "An API key from muapi.ai → Access keys", keyUrl: "https://muapi.ai/access-keys"),
+    public static let kinds = [ProviderKind(kind: "replicate", label: "Replicate", keyHint: "r8_…", keyUrl: "https://replicate.com/account/api-tokens",
+                                            catalog: "live", price: "quote"),
+                               ProviderKind(kind: "fal", label: "fal", keyHint: "Key ID:Secret", keyUrl: "https://fal.ai/dashboard/keys", catalog: "live", price: "list"),
+                               ProviderKind(kind: "muapi", label: "Muapi", keyHint: "An API key from muapi.ai → Access keys", keyUrl: "https://muapi.ai/access-keys",
+                                            catalog: "live+docs", price: "quote+list"),
                                ProviderKind(kind: "higgsfield", label: "Higgsfield", keyHint: "An API key from console.higgsfield.ai, as KEY_ID:KEY_SECRET",
-                                            keyUrl: "https://console.higgsfield.ai", serverKey: true)]
+                                            keyUrl: "https://console.higgsfield.ai", serverKey: true, catalog: "live", price: "list"),
+                               ProviderKind(kind: "wavespeed", label: "WaveSpeed", keyHint: "An API key from wavespeed.ai → Access keys",
+                                            keyUrl: "https://wavespeed.ai/accesskey", catalog: "live", price: "list")]
+
+    /// The server's words for each mode (byo/uses.ts USE_INFO).
+    static let useInfo: [String: (label: String, detail: String)] = [
+        "shot": ("Shot", "New videos from words, a start frame or reference pictures (also Storyboard, UGC and Recreate fills)"),
+        "swap": ("Swap", "The clip goes in as its video, the person’s pictures as its images: same moves, her look"),
+        "extend": ("Extend", "A longer take: the clip’s last frame as its start image"),
+        "photo": ("Photo", "Photos from words (and references)"),
+        "outfit": ("Outfits", "Outfit sets: her pictures go in so her look stays"),
+        "character": ("Character photos", "Character sheet angles: her pictures go in so she stays herself"),
+        "plate": ("Background plates", "Background plates from words"),
+    ]
+    /// A model's uses: `on` the ones adding it switches on, `no` the ones it can't serve with why; the rest it could serve.
+    static func uses(_ kind: String, on: Set<String>, no: [String: String] = [:]) -> [ProviderUse] {
+        let ids = kind == "image" ? ["photo", "outfit", "character", "plate"] : ["shot", "swap", "extend"]
+        return ids.map { (u: String) -> ProviderUse in
+            let info = useInfo[u]!
+            return ProviderUse(use: u, label: info.label, detail: info.detail, on: on.contains(u) && no[u] == nil, capable: no[u] == nil, why: no[u])
+        }
+    }
+    static let noVideoIn = "It takes no video input, so it can’t follow the clip"
+    static let needsVideo = "It needs a source video, so it can’t make shots on its own"
+    static let noStart = "It takes no start image, so it can’t continue a clip"
 
     public static func catalog(_ kind: String) -> [ProviderCatalogModel] {
-        kind == "fal" ? [
-            ProviderCatalogModel(ref: "fal-ai/kling-video/v2.5-turbo/pro/text-to-video", name: "Kling 2.5 Turbo Pro", kind: "video", price: ProviderPrice(basis: "per_second", costUsd: 0.07, source: "provider"),
-                                 takesVideo: true, swap: ProviderSwapFit(capable: true)),
-            ProviderCatalogModel(ref: "fal-ai/bytedance/seedance/v1/pro/text-to-video", name: "Seedance 1 Pro", kind: "video", price: ProviderPrice(basis: "per_second", costUsd: 0.12, source: "provider"),
-                                 swap: ProviderSwapFit(capable: false, why: "It takes no source video")),
-            ProviderCatalogModel(ref: "fal-ai/wan-25-preview/text-to-video", name: "Wan 2.5", kind: "video", price: ProviderPrice(basis: "per_second", costUsd: 0.05, source: "provider"),
-                                 availability: "contact_sales", availabilityNote: "Needs fal sales access", swap: ProviderSwapFit(capable: false, why: "It takes no source video")),
-            ProviderCatalogModel(ref: "fal-ai/flux-pro/kontext", name: "FLUX.1 Kontext Pro", kind: "image", price: ProviderPrice(basis: "per_run", costUsd: 0.04, source: "provider")),
-            ProviderCatalogModel(ref: "fal-ai/imagen4/preview", name: "Imagen 4", kind: "image", price: ProviderPrice(basis: "per_run", costUsd: 0.05, source: "provider")),
-        ] : [
-            ProviderCatalogModel(ref: "black-forest-labs/flux-1.1-pro", name: "FLUX 1.1 Pro", kind: "image"),
-            ProviderCatalogModel(ref: "google/veo-3", name: "Veo 3", kind: "video"),
-            ProviderCatalogModel(ref: "luma/ray-2", name: "Ray 2", kind: "video", missing: ["loop"], ready: false),
-        ]
+        func video(_ ref: String, _ name: String, _ perSec: Double, on: Set<String>, no: [String: String], description: String? = nil, availability: String? = nil,
+                   note: String? = nil, takesVideo: Bool = false, missing: [String] = []) -> ProviderCatalogModel {
+            ProviderCatalogModel(ref: ref, name: name, description: description, kind: "video", missing: missing, ready: missing.isEmpty,
+                                 price: ProviderPrice(basis: "per_second", costUsd: perSec, source: "provider"), availability: availability, availabilityNote: note,
+                                 takesVideo: takesVideo, swap: ProviderSwapFit(capable: no["swap"] == nil, why: no["swap"]), uses: uses("video", on: on, no: no))
+        }
+        func image(_ ref: String, _ name: String, _ perRun: Double, description: String? = nil) -> ProviderCatalogModel {
+            ProviderCatalogModel(ref: ref, name: name, description: description, kind: "image", price: ProviderPrice(basis: "per_run", costUsd: perRun, source: "provider"),
+                                 uses: uses("image", on: ["photo", "outfit", "character", "plate"]))
+        }
+        switch kind {
+        case "wavespeed":
+            return [
+                video("sand-ai/magi-2/video-to-video", "MAGI-2", 0.08, on: ["swap"], no: ["shot": needsVideo, "extend": "It needs a source video of its own"],
+                      description: "Follows the clip's moves and puts her pictures in it. Up to 10 s, 720p.", takesVideo: true),
+                video("bytedance/seedance-v1-pro-t2v-1080p", "Seedance 1 Pro", 0.12, on: ["shot"], no: ["swap": noVideoIn],
+                      description: "Text and start-frame video, 1080p, up to 10 s."),
+                video("google/veo3.1", "Veo 3.1", 0.4, on: ["shot"], no: ["swap": noVideoIn], description: "Video with sound from words or a start frame.",
+                      availability: "contact_sales", note: "Needs WaveSpeed sales access"),
+                video("wavespeed-ai/hunyuan-custom-ref2v", "Hunyuan Custom", 0.05, on: [], no: ["swap": noVideoIn, "extend": noStart],
+                      description: "Reference-to-video.", missing: ["kind"]),
+                image("bytedance/seedream-v4", "Seedream 4", 0.03, description: "Photos from words and up to 10 reference pictures."),
+            ]
+        case "fal":
+            return [
+                video("fal-ai/kling-video/v2.5-turbo/pro/text-to-video", "Kling 2.5 Turbo Pro", 0.07, on: ["shot"], no: ["swap": noVideoIn, "extend": noStart]),
+                video("fal-ai/bytedance/seedance/v1/pro/text-to-video", "Seedance 1 Pro", 0.12, on: ["shot"], no: ["swap": noVideoIn, "extend": noStart]),
+                video("fal-ai/wan-25-preview/text-to-video", "Wan 2.5", 0.05, on: ["shot"], no: ["swap": noVideoIn, "extend": noStart],
+                      availability: "contact_sales", note: "Needs fal sales access"),
+                image("fal-ai/flux-pro/kontext", "FLUX.1 Kontext Pro", 0.04),
+                image("fal-ai/imagen4/preview", "Imagen 4", 0.05),
+            ]
+        default:
+            return [
+                ProviderCatalogModel(ref: "black-forest-labs/flux-1.1-pro", name: "FLUX 1.1 Pro", kind: "image", uses: uses("image", on: ["photo", "plate"])),
+                ProviderCatalogModel(ref: "google/veo-3", name: "Veo 3", kind: "video", uses: uses("video", on: ["shot"], no: ["swap": noVideoIn])),
+                ProviderCatalogModel(ref: "luma/ray-2", name: "Ray 2", kind: "video", missing: ["loop"], ready: false, uses: uses("video", on: [], no: ["swap": noVideoIn])),
+            ]
+        }
+    }
+
+    /// needs_setup lines for a model's missing settings (server byo/service.ts setupWhy).
+    static func setup(_ missing: [String], uses: [ProviderUse]) -> [String] {
+        var out = missing.map { $0 == "kind" ? "Say whether it makes pictures or videos" : $0 == "prompt" ? "It takes no prompt MUSE can fill" : "Set “\($0)” first" }
+        if !uses.contains(where: \.on) { out.append("Pick at least one mode to use it for") }
+        return out
     }
 }
 
@@ -482,7 +643,7 @@ extension FakeMuseAPI: ProvidersAPI {
             return p
         }
         guard key.count >= 8 else { throw ApiError("invalid_key", "The provider didn't accept that key") }
-        let p = ProviderAccount(id: "prov_" + shortId(), kind: kind, label: label ?? DemoProviders.kinds.first { $0.kind == kind }!.label,
+        let p = ProviderAccount(id: "prov_" + shortId(), kind: kind, label: label ?? k.label,
                                 keyLast4: "…" + String(key.suffix(4)), createdAt: Int64(Date().timeIntervalSince1970 * 1000))
         demoProviders.append(p)
         return p
@@ -517,17 +678,46 @@ extension FakeMuseAPI: ProvidersAPI {
         return ProviderCatalogPage(models: list)
     }
 
-    public func addProviderModel(_ id: String, ref: String, displayName: String?) async throws -> ProviderCustomModel {
+    /// The uses as given (each checked against what the model can serve: 400 not_capable with why).
+    private func applyUses(_ list: [String], to c: inout ProviderCustomModel) throws {
+        for u in list {
+            guard let fit = c.uses.first(where: { $0.use == u }) else { throw ApiError("bad_request", "uses: \(u) isn't a mode a model can be used for") }
+            if !fit.capable { throw ApiError("not_capable", "Can’t use \(c.displayName) for \(fit.label): \(fit.why ?? "it can't")") }
+        }
+        let on = Set(list)
+        c.uses = c.uses.map { (u: ProviderUse) -> ProviderUse in var x = u; x.on = on.contains(x.use); return x }
+        c.swap = c.swap.map { ProviderSwapFit(capable: $0.capable, why: $0.why, on: on.contains("swap")) }
+        c.setup = DemoProviders.setup(c.missing, uses: c.uses)
+    }
+
+    /// Switching on: set up, priced and with at least one mode (409 needs_setup / 400 price_required).
+    private func checkEnable(_ c: ProviderCustomModel) throws {
+        if !c.missing.isEmpty { throw ApiError("needs_setup", "Set up \(c.missing.joined(separator: ", ")) first") }
+        if !c.uses.contains(where: \.on) { throw ApiError("needs_setup", "Pick at least one mode to use this model for") }
+        if c.price == nil { throw ApiError("price_required", "This model needs a price") }
+    }
+
+    public func addProviderModel(_ id: String, ref: String, displayName: String?, uses: [String]?, enabled: Bool?) async throws -> ProviderCustomModel {
         try ownerOnly()
-        guard let p = demoProviders.first(where: { $0.id == id }), let m = DemoProviders.catalog(p.kind).first(where: { $0.ref == ref }) else {
+        guard let p = demoProviders.first(where: { $0.id == id }), let m = DemoProviders.catalog(p.kind).first(where: { $0.ref == ref }),
+              let k = DemoProviders.kinds.first(where: { $0.kind == p.kind }) else {
             throw ApiError("not_found", "No such model")
         }
-        if let had = demoCustomModels.first(where: { $0.providerId == id && $0.ref == ref }) { return had }
-        let c = ProviderCustomModel(id: "c_" + shortId(), providerId: id, providerKind: p.kind, ref: ref, providerName: m.name, displayName: displayName ?? m.name,
+        var c: ProviderCustomModel
+        if let had = demoCustomModels.first(where: { $0.providerId == id && $0.ref == ref }) {
+            c = had
+        } else {
+            let name = displayName ?? m.name
+            c = ProviderCustomModel(id: "c_" + shortId(), providerId: id, providerKind: p.kind, ref: ref, providerName: m.name, displayName: name,
                                     kind: m.kind ?? "video", status: m.ready ? "ready" : "needs_setup", missing: m.missing, price: m.price,
                                     availability: m.availability, availabilityNote: m.availabilityNote, takesVideo: m.takesVideo,
-                                    swap: m.swap.map { ProviderSwapFit(capable: $0.capable, why: $0.why, on: false) })
-        demoCustomModels.append(c)
+                                    swap: m.swap.map { ProviderSwapFit(capable: $0.capable, why: $0.why, on: false) },
+                                    label: "\(name) · \(k.label)", uses: m.uses)
+            c.setup = DemoProviders.setup(c.missing, uses: c.uses)
+        }
+        if let uses { try applyUses(uses, to: &c) } else { c.swap = c.swap.map { ProviderSwapFit(capable: $0.capable, why: $0.why, on: c.uses.contains { $0.use == "swap" && $0.on }) } }
+        if enabled == true { try checkEnable(c); c.enabled = true }
+        if let i = demoCustomModels.firstIndex(where: { $0.id == c.id }) { demoCustomModels[i] = c } else { demoCustomModels.append(c) }
         return c
     }
 
@@ -536,21 +726,26 @@ extension FakeMuseAPI: ProvidersAPI {
         return demoCustomModels
     }
 
-    public func updateCustomModel(_ id: String, enabled: Bool?, displayName: String?, swap: Bool?) async throws -> ProviderCustomModel {
+    public func updateCustomModel(_ id: String, enabled: Bool?, displayName: String?, swap: Bool?, uses: [String]?) async throws -> ProviderCustomModel {
         try ownerOnly()
         guard let i = demoCustomModels.firstIndex(where: { $0.id == id }) else { throw ApiError("not_found", "No such model") }
+        var c = demoCustomModels[i]
+        if let uses { try applyUses(uses, to: &c) }
         if let swap {
-            let fit = demoCustomModels[i].swap ?? ProviderSwapFit(capable: false, why: "It takes no source video")
-            if swap && !fit.capable { throw ApiError("not_swappable", "Can’t use \(demoCustomModels[i].displayName) for Swap: \(fit.why ?? "it can't edit a clip")") }
-            demoCustomModels[i].swap = ProviderSwapFit(capable: fit.capable, why: fit.why, on: swap)
+            let fit = c.swap ?? ProviderSwapFit(capable: false, why: DemoProviders.noVideoIn)
+            if swap && !fit.capable { throw ApiError("not_swappable", "Can’t use \(c.displayName) for Swap: \(fit.why ?? "it can't edit a clip")") }
+            var on = Set(ProviderUse.onIds(c.uses))
+            if swap { on.insert("swap") } else { on.remove("swap") }
+            if c.uses.isEmpty { c.swap = ProviderSwapFit(capable: fit.capable, why: fit.why, on: swap) } else { try applyUses(c.uses.map(\.use).filter(on.contains), to: &c) }
         }
-        if enabled == true {
-            if !demoCustomModels[i].missing.isEmpty { throw ApiError("needs_setup", "This model needs setting up") }
-            if demoCustomModels[i].price == nil { throw ApiError("price_required", "This model needs a price") }
+        if enabled == true { try checkEnable(c) }
+        if let enabled { c.enabled = enabled }
+        if let n = displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !n.isEmpty {
+            c.displayName = String(n.prefix(60))
+            if let k = DemoProviders.kinds.first(where: { $0.kind == c.providerKind }) { c.label = "\(c.displayName) · \(k.label)" }
         }
-        if let enabled { demoCustomModels[i].enabled = enabled }
-        if let n = displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !n.isEmpty { demoCustomModels[i].displayName = String(n.prefix(60)) }
-        return demoCustomModels[i]
+        demoCustomModels[i] = c
+        return c
     }
 
     public func removeCustomModel(_ id: String) async throws {

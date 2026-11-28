@@ -20,17 +20,38 @@ extension SnapshotRunner {
         store.go(.home)
         try? await Task.sleep(for: .seconds(2))
         UserDefaults.standard.set(true, forKey: "showAdvancedSettings")
-        // A connected demo provider with one model on, for the Providers shots.
-        if let api = store.providersAPI, (try? await api.providers().providers.isEmpty) ?? false,
-           let p = try? await api.addProvider(kind: "fal", apiKey: "fal_demo_key_0000_4f2a", label: nil),
-           let first = try? await api.providerModels(p.id, query: "", kind: nil, cursor: nil).models.first,
-           let c = try? await api.addProviderModel(p.id, ref: first.ref, displayName: nil) {
-            _ = try? await api.updateCustomModel(c.id, enabled: true, displayName: nil, swap: true)
-            // A second added model that can't be used for Swap: its row says why instead of the switch.
-            if let second = try? await api.providerModels(p.id, query: "", kind: nil, cursor: nil).models.dropFirst().first {
-                _ = try? await api.addProviderModel(p.id, ref: second.ref, displayName: nil)
+        // Connected demo providers for the Providers shots (owner 2026-11-28): WaveSpeed with Seedance on for Shot,
+        // Seedream for the image modes and Hunyuan Custom that needs setting up; fal with Kling. MAGI-2 is left to add,
+        // so the browser shot shows the common path (search "magi" → select → Add model).
+        var wave: String?, fal: String?
+        if let api = store.providersAPI {
+            let have = (try? await api.providers().providers) ?? []
+            wave = have.first { $0.kind == "wavespeed" }?.id
+            fal = have.first { $0.kind == "fal" }?.id
+            if wave == nil, let p = try? await api.addProvider(kind: "wavespeed", apiKey: "ws_demo_key_0000_9c1e", label: nil) {
+                wave = p.id
+                _ = try? await api.addProviderModel(p.id, ref: "bytedance/seedance-v1-pro-t2v-1080p", displayName: nil, uses: ["shot"], enabled: true)
+                _ = try? await api.addProviderModel(p.id, ref: "bytedance/seedream-v4", displayName: nil, uses: ["photo", "outfit", "character"], enabled: true)
+                _ = try? await api.addProviderModel(p.id, ref: "wavespeed-ai/hunyuan-custom-ref2v", displayName: nil, uses: nil, enabled: nil)
+            }
+            if fal == nil, let p = try? await api.addProvider(kind: "fal", apiKey: "fal_demo_key_0000_4f2a", label: nil) {
+                fal = p.id
+                _ = try? await api.addProviderModel(p.id, ref: "fal-ai/kling-video/v2.5-turbo/pro/text-to-video", displayName: nil, uses: ["shot"], enabled: true)
             }
         }
+        let ps = store.providersState
+        /// A provider's browser: its id kept so the search isn't reset, then the search, then the selected model.
+        func browse(_ id: String?, search: String, select ref: String, uses: Set<String>) {
+            guard let id else { return }
+            store.openSettings(.providers)
+            ps.selected = id
+            ps.search = search
+            ps.filter = "all"
+            store.openProviderBrowser(id)
+            ps.selectedRef = ref
+            ps.pendingUses = uses
+        }
+        let wavespeedSeedance = { ps.customs.first { $0.ref == "bytedance/seedance-v1-pro-t2v-1080p" }?.id }
         let shots: [(String, @MainActor () -> Void)] = [
             ("account", { store.openSettings(.account) }),
             ("studio", { store.openSettings(.studio) }),
@@ -39,7 +60,14 @@ extension SnapshotRunner {
             ("spending", { store.openSettings(.spending) }),
             ("spending_models", { store.openSettings(.spending); state.scrollTo = "settings.models" }),
             ("providers", { store.openSettings(.providers) }),
+            ("providers_model", { store.openSettings(.providers); store.selectCustomModel(wavespeedSeedance()) }),
+            ("providers_browse", { browse(wave, search: "magi", select: "sand-ai/magi-2/video-to-video", uses: ["swap"]) }),
+            ("providers_browse_all", { browse(wave, search: "", select: "google/veo3.1", uses: ["shot"]) }),
             ("providers_add", { store.openSettings(.providers); store.openProviderForm() }),
+            ("providers_add_key", { store.openSettings(.providers); store.openProviderForm(); store.pickProviderKind("wavespeed") }),
+            ("providers_empty", { state.overlay = "providers_empty"; store.openSettings(.providers) }),
+            ("providers_refused", { state.overlay = "providers_refused"; store.openSettings(.providers) }),
+            ("providers_catalog_error", { state.overlay = "providers_catalog_error"; browse(fal, search: "", select: "", uses: []) }),
             ("apps", { store.openSettings(.apps) }),
             ("advanced", { store.openSettings(.advanced) }),
         ]
@@ -51,7 +79,11 @@ extension SnapshotRunner {
             for (name, show) in shots {
                 NSLog("[snapshot] settings %@ %@", name, theme.rawValue)
                 state.scrollTo = nil
+                state.overlay = nil
                 store.closeProviderForm()
+                store.closeProviderBrowser()
+                store.selectCustomModel(nil)
+                ps.search = ""
                 store.settingsPrompts = false
                 show()
                 try? await Task.sleep(for: .seconds(1.2))
@@ -59,6 +91,9 @@ extension SnapshotRunner {
             }
         }
         store.closeProviderForm()
+        store.closeProviderBrowser()
+        store.selectCustomModel(nil)
+        state.overlay = nil
         store.settingsPrompts = false
         state.scrollTo = nil
         store.themeID = .a

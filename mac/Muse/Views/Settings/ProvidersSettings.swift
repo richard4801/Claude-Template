@@ -1,15 +1,16 @@
+import AppKit
 import MuseCore
 import SwiftUI
 
-/// Settings → Providers (owner-approved mock 2026-11-09): connected providers with the key's last 4 and Replace key /
-/// Remove; Add a provider with a secure key field (checked by the server, never shown again); the provider's models
-/// with search, a filter (All / Video / Image / On), an on/off switch, Rename, an Image/Video tag and the price.
+/// Settings → Providers (owner 2026-11-28: "Adding a new provider should be easy, with few clicks; pick a model I want and
+/// add it to whichever mode I want, like Swap"). Three places, grouped by space:
+/// - Providers: one row per connected provider; Add provider opens a two-step sheet (pick the provider, paste the key).
+/// - A provider's model browser: search and Image / Video, the live list, and an inspector beside it with the model's
+///   price, availability and Use for; Add model adds it with those uses and switches it on in one call.
+/// - Your models: the added models by provider, each with its switch and its uses; the same inspector edits them.
 struct ProvidersSettings: View {
     @Environment(AppStore.self) private var store
     @Environment(\.theme) private var t
-    @State private var removing: ProviderAccount?
-    @State private var renaming: ProviderCatalogModel?
-    @State private var newName = ""
 
     var body: some View {
         let s = store.providersState
@@ -22,177 +23,540 @@ struct ProvidersSettings: View {
                 ErrorState("Providers didn't load", e, actionTitle: "Try again") { Task { await store.loadProviders() } }
             } else if !s.loaded {
                 SkeletonRows(count: 3, thumb: false)
-            } else if s.adding {
-                ProviderKeyForm()
-            } else if s.accounts.isEmpty {
-                EmptyState("No providers yet", "Add an API key for an AI provider you use. Its image and video models can then be picked per shot, by you and your members (hide any in What members see).",
-                           actionTitle: "Add a provider", actionKind: .action) { store.openProviderForm() }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, Space.s5)
-                    .disabled(!s.keysReady)
+            } else if s.browsing, let p = s.accounts.first(where: { $0.id == s.selected }) {
+                ProviderBrowser(account: p)
             } else {
-                accounts
-                models
+                ProvidersHome()
             }
         }
         .task { await store.loadProviders() }
-        .confirmationDialog(removing.map { "Remove \($0.label)?" } ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                            presenting: removing) { p in
-            Button("Remove \(p.label)", role: .destructive) { store.removeProvider(p) }
-            Button("Keep", role: .cancel) {}
-        } message: { _ in
-            Text("Its key is deleted and its models leave the AI Suite.")
+        // The add sheet. Review shots draw it on the page (a sheet is its own window, which the capture misses).
+        .sheet(isPresented: Binding(get: { s.adding && SnapshotRunner.dir == nil }, set: { if !$0 { store.closeProviderForm() } })) {
+            AddProviderSheet().environment(store).environment(\.theme, t)
         }
-        .alert("Rename model", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+        .overlay(alignment: .top) {
+            if s.adding && SnapshotRunner.dir != nil {
+                AddProviderSheet()
+                    .background(RoundedRectangle(cornerRadius: t.radii.container, style: .continuous).fill(t.roles.canvas))
+                    .overlay(RoundedRectangle(cornerRadius: t.radii.container, style: .continuous).strokeBorder(t.roles.hairline, lineWidth: 1))
+                    .shadow(color: .black.opacity(0.18), radius: 24, y: 8)
+                    .padding(.top, Space.s4)
+            }
+        }
+    }
+}
+
+// MARK: Providers and Your models
+
+/// The page: the connected providers, then the models added from them.
+struct ProvidersHome: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.theme) private var t
+    @State private var removing: ProviderAccount?
+
+    var body: some View {
+        let s = store.providersState
+        // Review shots only (SnapshotRunner): the empty state with the demo providers connected.
+        if s.accounts.isEmpty || SnapshotRunner.state.overlay == "providers_empty" {
+            EmptyState("No providers yet", "Connect a provider to add models from it. Each run still asks before it spends.",
+                       actionTitle: "Add provider", actionKind: .action) { store.openProviderForm() }
+                .disabled(!s.keysReady)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                SectionTitle("Providers", top: 0) {
+                    RButton("Add provider", kind: .action, small: true, off: !s.keysReady) { store.openProviderForm() }
+                }
+                ForEach(s.accounts) { p in ProviderRow(account: p, removing: $removing) }
+                YourModels()
+            }
+            .confirmationDialog(removing.map { "Remove \($0.label)?" } ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                                presenting: removing) { p in
+                Button("Remove provider", role: .destructive) { store.removeProvider(p) }
+                Button("Keep", role: .cancel) {}
+            } message: { _ in
+                Text("Its key is deleted and its models leave the AI Suite.")
+            }
+        }
+    }
+}
+
+/// A connected provider: its name, key (last 4) and state, and how many models are added. Click to browse its models.
+struct ProviderRow: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.theme) private var t
+    var account: ProviderAccount
+    @Binding var removing: ProviderAccount?
+    @State private var hover = false
+
+    var body: some View {
+        let p = account
+        // Review shots only: one provider shown with its key refused.
+        let refused = p.status == "invalid" || (SnapshotRunner.state.overlay == "providers_refused" && p.kind == "fal")
+        HStack(spacing: Space.s3) {
+            Button { store.openProviderBrowser(p.id) } label: {
+                HStack(spacing: Space.s3) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(p.label).scaled(t.scale.body, t.roles.ink).lineLimit(1)
+                        HStack(spacing: Space.s2) {
+                            Text(p.serverKey ? "Studio account" : "Key ••••\(p.keyLast4.replacingOccurrences(of: "…", with: ""))")
+                            Text(refused ? "Key refused" : "OK").foregroundStyle(refused ? t.roles.danger : t.roles.ink2)
+                        }
+                        .scaled(t.scale.caption, t.roles.ink2)
+                    }
+                    Spacer(minLength: Space.s3)
+                    Text(p.models.added == 1 ? "1 model" : "\(p.models.added) models").monospacedDigit().scaled(t.scale.caption, t.roles.ink2)
+                    Ph("caret-right", 14).foregroundStyle(t.roles.ink2)
+                }
+                .padding(.horizontal, Space.s3)
+                .frame(minHeight: 48)
+                .background(RoundedRectangle(cornerRadius: t.radii.control, style: .continuous).fill(hover ? t.roles.field : .clear))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hover = $0 }
+            .help("Browse \(p.label) models")
+            .accessibilityLabel("\(p.label), \(refused ? "key refused" : "connected"), \(p.models.added) models")
+            .accessibilityHint("Opens its models")
+            if refused {
+                RButton("Replace key", kind: .quiet, small: true, off: !store.providersState.keysReady) { store.openProviderForm(replacing: p.id) }
+            }
+        }
+        .contextMenu {
+            Button("Browse models") { store.openProviderBrowser(p.id) }
+            Button("Replace key…") { store.openProviderForm(replacing: p.id) }
+            Divider()
+            Button("Remove provider…", role: .destructive) { removing = p }
+        }
+    }
+}
+
+/// Your models: the added models by provider, each with its switch and its uses; selecting one opens its inspector.
+struct YourModels: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.theme) private var t
+
+    var body: some View {
+        let s = store.providersState
+        let withModels = s.accounts.filter { p in s.customs.contains { $0.providerId == p.id } }
+        SectionTitle("Your models")
+        if withModels.isEmpty {
+            Text("No models added yet. Open a provider to pick one.").scaled(t.scale.caption, t.roles.ink2).padding(.vertical, Space.s2)
+        } else {
+            HStack(alignment: .top, spacing: Space.s6) {
+                VStack(alignment: .leading, spacing: Space.s4) {
+                    ForEach(withModels) { p in
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(p.label).scaled(t.scale.label, t.roles.ink2).padding(.bottom, Space.s1)
+                            ForEach(s.customs.filter { $0.providerId == p.id }) { c in CustomModelRow(model: c, selected: s.selectedModel == c.id) }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let id = s.selectedModel, let c = s.customs.first(where: { $0.id == id }) {
+                    CustomModelInspector(model: c).frame(width: 300, alignment: .leading)
+                }
+            }
+        }
+    }
+}
+
+/// An added model: its name, its uses ("Shot, Swap") or what it still needs, and its switch.
+struct CustomModelRow: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.theme) private var t
+    var model: ProviderCustomModel
+    var selected: Bool
+    @State private var hover = false
+
+    var body: some View {
+        let c = model
+        let modes = ProviderUse.summary(c.uses)
+        HStack(spacing: Space.s3) {
+            Button { store.selectCustomModel(selected ? nil : c.id) } label: {
+                HStack(spacing: Space.s3) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(c.shownName).scaled(t.scale.body, t.roles.ink).lineLimit(1)
+                        Text(c.needsSetup ? "Needs setting up" : modes.isEmpty ? "Not used anywhere yet" : modes)
+                            .scaled(t.scale.caption, c.needsSetup ? t.roles.caution : t.roles.ink2).lineLimit(1)
+                    }
+                    Spacer(minLength: Space.s3)
+                    Text(ProviderText.priceLine(c.price, kind: c.kind)).monospacedDigit().scaled(t.scale.caption, t.roles.ink2)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(selected ? "Close" : "Edit \(c.shownName)")
+            .accessibilityLabel("\(c.shownName), \(c.needsSetup ? "needs setting up" : modes.isEmpty ? "not used anywhere" : modes)")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            RSwitch(label: "Use \(c.shownName)", isOn: Binding(get: { c.enabled }, set: { store.setCustomModelEnabled(c, on: $0) }))
+                .disabled(c.needsSetup && !c.enabled)
+        }
+        .padding(.horizontal, Space.s3)
+        .frame(minHeight: 48)
+        .background(RoundedRectangle(cornerRadius: t.radii.control, style: .continuous).fill(selected || hover ? t.roles.field : .clear))
+        .onHover { hover = $0 }
+    }
+}
+
+/// An added model's inspector: price, availability, what it still needs, Use for (saved as it's ticked), Rename, Remove.
+struct CustomModelInspector: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.theme) private var t
+    var model: ProviderCustomModel
+    @State private var renaming = false
+    @State private var newName = ""
+    @State private var removing = false
+
+    var body: some View {
+        let c = model
+        VStack(alignment: .leading, spacing: Space.s4) {
+            ModelHeading(name: c.shownName, sub: c.ref, kind: c.kind, price: c.price, note: c.availabilityNote)
+            if c.needsSetup && !c.setup.isEmpty {
+                VStack(alignment: .leading, spacing: Space.s1) {
+                    Text("Needs setting up").scaled(t.scale.label, t.roles.caution)
+                    ForEach(c.setup, id: \.self) { Text($0).scaled(t.scale.caption, t.roles.ink2).fixedSize(horizontal: false, vertical: true) }
+                }
+            }
+            if !c.uses.isEmpty {
+                UseForList(uses: c.uses, busy: false) { use, on in store.setModelUse(c, use: use, on: on) }
+            }
+            if let e = store.providersState.inspectorError { InlineNotice(e, tone: .caution) }
+            HStack(spacing: Space.s3) {
+                RButton("Rename", kind: .quiet, small: true) { newName = c.displayName; renaming = true }
+                RButton("Remove model", kind: .danger, small: true) { removing = true }
+            }
+        }
+        .alert("Rename model", isPresented: $renaming) {
             TextField("Name", text: $newName)
-            Button("Rename") { if let m = renaming { store.renameProviderModel(m, to: newName) } }
+            Button("Rename") { store.renameCustomModel(c, to: newName) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The name you see in the AI Suite's model picker.")
+            Text("The name you see in the model pickers.")
+        }
+        .confirmationDialog("Remove \(c.shownName)?", isPresented: $removing) {
+            Button("Remove model", role: .destructive) { store.removeCustomModel(c) }
+            Button("Keep", role: .cancel) {}
+        } message: {
+            Text("It leaves every model picker. You can add it again from its provider.")
+        }
+    }
+}
+
+// MARK: A provider's model browser
+
+/// Search, Image / Video, the provider's live model list, and the selected model's inspector beside it.
+struct ProviderBrowser: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.theme) private var t
+    var account: ProviderAccount
+    @State private var removing = false
+
+    var body: some View {
+        let s = store.providersState
+        let p = account
+        VStack(alignment: .leading, spacing: 0) {
+            Crumb(parent: "Providers", title: p.label) { store.closeProviderBrowser() }
+            HStack(alignment: .firstTextBaseline, spacing: Space.s3) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(p.label) models").scaled(t.scale.heading, t.roles.ink).accessibilityAddTraits(.isHeader)
+                    Text(p.status == "invalid" ? "\(p.label) refused this key · replace it to add models" : ProviderText.line(p))
+                        .scaled(t.scale.caption, p.status == "invalid" ? t.roles.danger : t.roles.ink2)
+                }
+                Spacer(minLength: Space.s3)
+                RButton("Replace key", kind: .plain, small: true, off: !s.keysReady) { store.openProviderForm(replacing: p.id) }
+                RButton("Remove", kind: .plain, small: true) { removing = true }
+            }
+            .padding(.bottom, Space.s4)
+            HStack(spacing: Space.s3) {
+                RTextField(placeholder: "Search \(p.label) models", text: Binding(get: { s.search }, set: { s.search = $0 })) {
+                    Task { await store.loadProviderModels() }
+                }
+                .frame(maxWidth: 320)
+                .accessibilityLabel("Search models")
+                RSeg([("all", "All"), ("video", "Video"), ("image", "Image")], selection: Binding(get: { s.filter }, set: { s.filter = $0 })) { _ in
+                    Task { await store.loadProviderModels() }
+                }
+                .frame(width: 220)
+            }
+            .padding(.bottom, Space.s4)
+            HStack(alignment: .top, spacing: Space.s6) {
+                list.frame(maxWidth: .infinity, alignment: .leading)
+                CatalogInspector(provider: p).frame(width: 300, alignment: .leading)
+            }
+        }
+        .confirmationDialog("Remove \(p.label)?", isPresented: $removing) {
+            Button("Remove provider", role: .destructive) { store.removeProvider(p) }
+            Button("Keep", role: .cancel) {}
+        } message: {
+            Text("Its key is deleted and its models leave the AI Suite.")
         }
     }
 
-    private var accounts: some View {
+    @ViewBuilder private var list: some View {
         let s = store.providersState
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Spacer(minLength: 0)
-                RButton("Add a provider", small: true, off: !s.keysReady) { store.openProviderForm() }
+        if s.loadingModels && s.catalog.isEmpty {
+            SkeletonRows(count: 5, thumb: false)
+        } else if let e = s.catalogError ?? (SnapshotRunner.state.overlay == "providers_catalog_error" ? "Couldn't reach \(account.label) · try again" : nil) {
+            ErrorState("\(account.label) models didn't load", e, actionTitle: "Retry") { Task { await store.loadProviderModels() } }
+        } else if s.catalog.isEmpty {
+            let q = s.search.trimmingCharacters(in: .whitespaces)
+            Text(q.isEmpty ? "\(account.label) lists no models of this kind." : "No models match “\(q)”.")
+                .scaled(t.scale.caption, t.roles.ink2).padding(.vertical, Space.s3)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(s.catalog) { m in CatalogRow(model: m, selected: s.selectedRef == m.ref) }
             }
-            ForEach(s.accounts) { p in
-                SettingRow(p.label, hint: ProviderText.line(p)) {
-                    HStack(spacing: Space.s3) {
-                        if s.accounts.count > 1 && s.selected != p.id {
-                            RButton("Show models", kind: .plain, small: true) {
-                                s.selected = p.id
-                                Task { await store.loadProviderModels() }
+        }
+    }
+}
+
+/// One of the provider's models: name and ref, Added, a quiet availability tag, the price.
+struct CatalogRow: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.theme) private var t
+    var model: ProviderCatalogModel
+    var selected: Bool
+    @State private var hover = false
+
+    var body: some View {
+        let m = model
+        Button { store.selectCatalogModel(m) } label: {
+            HStack(spacing: Space.s3) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: Space.s2) {
+                        Text(m.name).scaled(t.scale.body, t.roles.ink).lineLimit(1)
+                        if m.added != nil { Text("Added").scaled(t.scale.caption, t.roles.positive) }
+                        if let badge = m.availabilityBadge { KindTag(text: badge).help(badge) }
+                    }
+                    Text(m.ref).scaled(t.scale.caption, t.roles.ink2).lineLimit(1).truncationMode(.middle)
+                }
+                Spacer(minLength: Space.s3)
+                Text(ProviderText.priceLine(m.price, kind: m.kind)).monospacedDigit().scaled(t.scale.caption, t.roles.ink2).fixedSize()
+            }
+            .padding(.horizontal, Space.s3)
+            .frame(minHeight: 48)
+            .background(RoundedRectangle(cornerRadius: t.radii.control, style: .continuous).fill(selected || hover ? t.roles.field : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .accessibilityLabel("\(m.name)\(m.added != nil ? ", added" : "")\(m.availabilityBadge.map { ", \($0)" } ?? ""), \(ProviderText.priceLine(m.price, kind: m.kind))")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// The browser's inspector: the selected model's description, price and availability, Use for, and Add model. A model
+/// already added edits its uses here too.
+struct CatalogInspector: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.theme) private var t
+    var provider: ProviderAccount
+
+    var body: some View {
+        let s = store.providersState
+        if let ref = s.selectedRef, let m = s.catalog.first(where: { $0.ref == ref }) {
+            let added = store.customModel(for: m)
+            VStack(alignment: .leading, spacing: Space.s4) {
+                ModelHeading(name: m.name, sub: m.ref, kind: m.kind, price: m.price, note: m.availabilityNote)
+                if let d = m.description, !d.isEmpty {
+                    Text(d).scaled(t.scale.body, t.roles.ink2).fixedSize(horizontal: false, vertical: true)
+                }
+                if !m.ready {
+                    Text("Needs a setting MUSE can't fill in yet (\(m.missing.joined(separator: ", "))). It's added switched off.")
+                        .scaled(t.scale.caption, t.roles.caution).fixedSize(horizontal: false, vertical: true)
+                }
+                if let c = added {
+                    if !c.uses.isEmpty { UseForList(uses: c.uses, busy: false) { use, on in store.setModelUse(c, use: use, on: on) } }
+                    if let e = s.inspectorError { InlineNotice(e, tone: .caution) }
+                    Text("Added. Its uses are saved as you tick them.").scaled(t.scale.caption, t.roles.ink2)
+                } else {
+                    if !m.uses.isEmpty {
+                        let shown: [ProviderUse] = m.uses.map { (u: ProviderUse) -> ProviderUse in var x = u; x.on = s.pendingUses.contains(u.use) && u.capable; return x }
+                        UseForList(uses: shown, busy: s.busy) { use, on in
+                            if on { s.pendingUses.insert(use) } else { s.pendingUses.remove(use) }
+                        }
+                    }
+                    if let e = s.inspectorError { InlineNotice(e, tone: .caution) }
+                    RButton(s.busy ? "Adding…" : "Add model", kind: .action, off: s.busy || provider.status == "invalid") { store.addCatalogModel(m) }
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+        } else {
+            Text("Select a model to see what it can do and add it.")
+                .scaled(t.scale.caption, t.roles.ink2).fixedSize(horizontal: false, vertical: true)
+                .padding(.top, Space.s3)
+        }
+    }
+}
+
+/// A model's name, its ref, its Image / Video tag, its price and, when it isn't simply available, why.
+struct ModelHeading: View {
+    @Environment(\.theme) private var t
+    var name: String
+    var sub: String
+    var kind: String?
+    var price: ProviderPrice?
+    var note: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s1) {
+            HStack(spacing: Space.s2) {
+                Text(name).scaled(t.scale.heading, t.roles.ink).lineLimit(2)
+                if let k = kind { KindTag(text: k == "image" ? "Image" : "Video") }
+            }
+            Text(sub).scaled(t.scale.caption, t.roles.ink2).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+            let p = ProviderText.priceLine(price, kind: kind)
+            if !p.isEmpty { Text(p).monospacedDigit().scaled(t.scale.body, t.roles.ink) }
+            if let note { Text(note).scaled(t.scale.caption, t.roles.caution).fixedSize(horizontal: false, vertical: true) }
+        }
+    }
+}
+
+/// Use for: one checkbox per mode with the server's label and detail; a mode the model can't serve is off and greyed,
+/// with why under it.
+struct UseForList: View {
+    @Environment(\.theme) private var t
+    var uses: [ProviderUse]
+    var busy: Bool
+    var set: (String, Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s2) {
+            Text("Use for").scaled(t.scale.label, t.roles.ink)
+            Text("Choose where this model shows up. Each run still asks before it spends.")
+                .scaled(t.scale.caption, t.roles.ink2).fixedSize(horizontal: false, vertical: true)
+            ForEach(uses) { u in
+                VStack(alignment: .leading, spacing: 2) {
+                    Toggle(isOn: Binding(get: { u.on }, set: { set(u.use, $0) })) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(u.label).scaled(t.scale.body, u.capable ? t.roles.ink : t.roles.ink2)
+                            if !u.detail.isEmpty {
+                                Text(u.detail).scaled(t.scale.caption, t.roles.ink2).fixedSize(horizontal: false, vertical: true)
                             }
                         }
-                        RButton("Replace key", kind: .plain, small: true, off: !s.keysReady) { store.openProviderForm(replacing: p.id) }
-                        RButton("Remove", kind: .plain, small: true) { removing = p }
+                    }
+                    .toggleStyle(.checkbox)
+                    .disabled(!u.capable || busy)
+                    .accessibilityLabel("Use for \(u.label)")
+                    if !u.capable, let why = u.why {
+                        Text(why).scaled(t.scale.caption, t.roles.caution).fixedSize(horizontal: false, vertical: true).padding(.leading, 20)
                     }
                 }
             }
         }
     }
-
-    @ViewBuilder private var models: some View {
-        let s = store.providersState
-        if let p = s.accounts.first(where: { $0.id == s.selected }) {
-            SectionTitle("\(p.label) models") {
-                RSeg([("all", "All"), ("video", "Video"), ("image", "Image"), ("on", "On")], selection: Binding(get: { s.filter }, set: { s.filter = $0 })) { _ in
-                    Task { await store.loadProviderModels() }
-                }
-                .frame(width: 300)
-            }
-            RTextField(placeholder: "Search \(p.label) models", text: Binding(get: { s.search }, set: { s.search = $0 })) {
-                Task { await store.loadProviderModels() }
-            }
-            .frame(maxWidth: 360)
-            .padding(.bottom, Space.s2)
-            .accessibilityLabel("Search models")
-            Text("Turn on Use for Swap to pick a model in Swap. It takes your clip and her photos.")
-                .scaled(t.scale.caption, t.roles.ink2)
-                .padding(.bottom, Space.s2)
-            let shown = s.filter == "on" ? s.catalog.filter { store.customModel(for: $0)?.enabled == true } : s.catalog
-            if s.loadingModels && s.catalog.isEmpty {
-                SkeletonRows(count: 4, thumb: false)
-            } else if shown.isEmpty {
-                Text(s.filter == "on" ? "No models switched on yet." : "No models match.").scaled(t.scale.caption, t.roles.ink2).padding(.vertical, Space.s3)
-            } else {
-                ForEach(shown) { m in row(m) }
-            }
-        }
-    }
-
-    private func row(_ m: ProviderCatalogModel) -> some View {
-        let c = store.customModel(for: m)
-        let on = c?.enabled == true
-        let name = c?.displayName ?? m.name
-        return HStack(spacing: Space.s3) {
-            // Ready as added (a model that needs a source video is ready once Use for Swap is on), else as listed.
-            let ready = c.map { $0.status == "ready" } ?? m.ready
-            RSwitch(label: "Use \(name)", isOn: Binding(get: { on }, set: { store.setProviderModel(m, on: $0) }))
-                .disabled(!ready && !on)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: Space.s2) {
-                    Text(name).scaled(t.scale.body, t.roles.ink).lineLimit(1)
-                    if let k = m.kind { KindTag(text: k == "image" ? "Image" : "Video") }
-                    // Not simply available (e.g. needs the provider's sales access): said quietly; it can still be added.
-                    if let badge = m.availabilityBadge { KindTag(text: badge).help(badge) }
-                }
-                Text(m.ready ? (name == m.name ? m.ref : "\(m.name), \(m.ref)") : "Needs a setting MUSE can't fill in yet: \(m.missing.joined(separator: ", "))")
-                    .scaled(t.scale.caption, m.ready ? t.roles.ink2 : t.roles.caution).lineLimit(1)
-                // An added model that can't be used for Swap says why (no switch).
-                if let c, let fit = c.swap, !fit.capable, let why = fit.why {
-                    Text("Not for Swap: \(why)").scaled(t.scale.caption, t.roles.ink2).lineLimit(1).help(why)
-                }
-            }
-            Spacer(minLength: Space.s3)
-            // Use for Swap: on an added model that can edit a clip with her photos.
-            if let c, c.swap?.capable == true {
-                HStack(spacing: Space.s2) {
-                    Text("Use for Swap").scaled(t.scale.caption, t.roles.ink2).fixedSize()
-                    RSwitch(label: "Use \(name) for Swap", isOn: Binding(get: { c.swapOn }, set: { store.setProviderSwap(m, on: $0) }))
-                }
-                .help("Lets you pick \(name) in Swap. It takes your clip and her photos.")
-            }
-            Text(ProviderText.price(c?.price ?? m.price)).monospacedDigit().scaled(t.scale.caption, t.roles.ink2)
-            RButton("Rename", kind: .plain, small: true) {
-                newName = name
-                renaming = m
-            }
-            .accessibilityLabel("Rename \(name)")
-        }
-        .frame(minHeight: 44)
-    }
 }
 
-/// The add-a-key form (or replace a provider's key). The key field is secure, never filled in and cleared after saving.
-struct ProviderKeyForm: View {
+// MARK: Add provider
+
+/// Add provider, two steps: pick the provider from a list, then paste its key (a secure field, with where to get one).
+/// Replacing a key opens on the key.
+struct AddProviderSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.theme) private var t
     @FocusState private var focused: Bool
 
     var body: some View {
         let s = store.providersState
+        VStack(alignment: .leading, spacing: Space.s4) {
+            if s.addStep == 1 && s.replacing == nil { pick } else { key }
+        }
+        .padding(Space.s6)
+        .frame(width: 480, alignment: .leading)
+    }
+
+    private var pick: some View {
+        let s = store.providersState
+        return VStack(alignment: .leading, spacing: Space.s4) {
+            VStack(alignment: .leading, spacing: Space.s1) {
+                Text("Add provider").scaled(t.scale.heading, t.roles.ink)
+                Text("Pick the provider your key is from.").scaled(t.scale.caption, t.roles.ink2)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(s.kinds) { k in KindRow(kind: k) { store.pickProviderKind(k.kind) } }
+            }
+            HStack {
+                Spacer()
+                RButton("Cancel", kind: .plain) { store.closeProviderForm() }.keyboardShortcut(.cancelAction)
+            }
+        }
+    }
+
+    private var key: some View {
+        let s = store.providersState
         let kind = s.kinds.first { $0.kind == s.addKind }
         let label = kind?.label ?? s.addKind
-        VStack(alignment: .leading, spacing: Space.s4) {
-            Text(s.replacing == nil ? "Add a provider" : "Replace the \(label) key").scaled(t.scale.heading, t.roles.ink)
-            if s.replacing == nil {
-                RField("Provider") {
-                    RSeg(s.kinds.map { ($0.kind, $0.label) }, selection: Binding(get: { s.addKind }, set: { s.addKind = $0; s.formError = nil }))
-                        .frame(width: max(160, CGFloat(s.kinds.count) * 110))
-                }
-            }
+        return VStack(alignment: .leading, spacing: Space.s4) {
+            Text(s.replacing == nil ? "Connect \(label)" : "Replace the \(label) key").scaled(t.scale.heading, t.roles.ink)
             if s.replacing == nil, kind?.serverKey == true {
-                RField("Studio account", hint: "MUSE's server is already set up with a \(label) account. Connect it with no key to paste; the key stays on the server.") {
-                    RButton(s.saving ? "Connecting…" : "Use the studio's \(label) account", kind: .action, off: s.saving) { store.saveProviderKey(useServerKey: true) }
+                VStack(alignment: .leading, spacing: Space.s2) {
+                    Text("MUSE's server already has a \(label) account. Connect it with no key to paste.")
+                        .scaled(t.scale.caption, t.roles.ink2).fixedSize(horizontal: false, vertical: true)
+                    RButton(s.saving ? "Connecting…" : "Use the studio's account", kind: .quiet, off: s.saving) { store.saveProviderKey(useServerKey: true) }
                 }
-                Text("Or paste a different \(label) key:").scaled(t.scale.caption, t.roles.ink2)
             }
-            RField("API key", hint: "Saved encrypted on the MUSE server, checked with \(label) first. Afterwards you only see its last 4 characters.") {
-                SecureField(kind?.keyHint ?? "Paste the key", text: Binding(get: { s.keyText }, set: { s.keyText = $0; s.formError = nil }))
+            RField("API key", hint: kind?.keyHint) {
+                SecureField("Paste the key", text: Binding(get: { s.keyText }, set: { s.keyText = $0; s.formError = nil }))
                     .textContentType(.password)
                     .focused($focused)
                     .onSubmit { store.saveProviderKey() }
                     .roleField(focused: focused)
-                    .frame(width: 420)
                     .accessibilityLabel("API key")
             }
-            if let u = kind?.keyUrl, let url = URL(string: u) {
-                Link("Where to find your \(label) key", destination: url).font(t.scale.caption.font).foregroundStyle(t.roles.link)
+            HStack(spacing: Space.s2) {
+                if let u = kind?.keyUrl, let url = URL(string: u) {
+                    Link(destination: url) {
+                        HStack(spacing: 4) { Text("Get a key"); Ph("arrow-square-out", 12) }
+                    }
+                    .font(t.scale.caption.font).foregroundStyle(t.roles.link)
+                    .help(u)
+                }
+                Text("Saved encrypted on the server. You'll only see its last 4 characters.").scaled(t.scale.caption, t.roles.ink2)
             }
             if let e = s.formError { InlineNotice(e, tone: .caution) }
             HStack(spacing: Space.s3) {
-                RButton(s.saving ? "Checking the key…" : "Save key", kind: .action, off: s.saving || !s.keysReady) { store.saveProviderKey() }
-                    .keyboardShortcut(.defaultAction)
-                RButton("Cancel", kind: .plain) { store.closeProviderForm() }
+                if s.replacing == nil {
+                    RButton("Back", kind: .plain) { s.addStep = 1; s.formError = nil; s.keyText = "" }
+                }
+                Spacer()
+                RButton("Cancel", kind: .plain) { store.closeProviderForm() }.keyboardShortcut(.cancelAction)
+                RButton(s.saving ? "Checking the key…" : s.replacing == nil ? "Connect" : "Save key", kind: .action, off: s.saving || !s.keysReady) {
+                    store.saveProviderKey()
+                }
+                .keyboardShortcut(.defaultAction)
             }
         }
         .onAppear { focused = true }
         .onDisappear { s.keyText = "" }
+    }
+}
+
+/// A provider in the add sheet's list: its name and where its models and prices come from.
+struct KindRow: View {
+    @Environment(\.theme) private var t
+    var kind: ProviderKind
+    var action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Space.s3) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(kind.label).scaled(t.scale.body, t.roles.ink)
+                    if !kind.sourceLine.isEmpty { Text(kind.sourceLine).scaled(t.scale.caption, t.roles.ink2) }
+                }
+                Spacer(minLength: Space.s3)
+                Ph("caret-right", 14).foregroundStyle(t.roles.ink2)
+            }
+            .padding(.horizontal, Space.s3)
+            .frame(minHeight: 44)
+            .background(RoundedRectangle(cornerRadius: t.radii.control, style: .continuous).fill(hover ? t.roles.field : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .accessibilityLabel(kind.label)
+        .accessibilityHint("Next: paste its key")
     }
 }
 
