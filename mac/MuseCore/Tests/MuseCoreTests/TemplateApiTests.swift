@@ -78,6 +78,7 @@ final class TemplateApiTests: XCTestCase {
         let auth = try await member.signUp(SignUpRequest(studioName: "", email: email, password: "pw-12345678", inviteCode: invite.code,
                                                          attestAdultRightsOriginal: true, attestLabelAi: true))
         await member.setToken(auth.token)
+        try await handOwnersModels(boss, to: auth.user.id)
         _ = try await boss.sendTokens(TokenMove(userId: auth.user.id, tokens: 100, note: "Mac template test"))
 
         // The owner makes a private template from scratch; the member can't see it.

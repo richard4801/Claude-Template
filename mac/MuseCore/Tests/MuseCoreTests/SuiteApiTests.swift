@@ -45,6 +45,7 @@ final class SuiteApiTests: XCTestCase {
         let auth = try await api.signUp(SignUpRequest(studioName: "", email: email, password: "pw-12345678", inviteCode: invite.code,
                                                       attestAdultRightsOriginal: true, attestLabelAi: true))
         await api.setToken(auth.token)
+        try await handOwnersModels(boss, to: auth.user.id)
         return api
     }
 

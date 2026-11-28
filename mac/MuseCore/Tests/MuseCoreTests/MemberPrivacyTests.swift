@@ -70,3 +70,10 @@ final class MemberPrivacyTests: XCTestCase {
         XCTAssertTrue(none.assignedModels.isEmpty, "[] takes them all back")
     }
 }
+
+/// Member privacy (server 79688477): a member sees only the models handed to them, so the contract tests that work as a
+/// member hand them the owner's models first (as server/api's own tests do).
+func handOwnersModels(_ boss: HTTPMuseAPI, to userId: String) async throws {
+    let ids = try await boss.listModels().map(\.id)
+    _ = try await boss.setMemberModels(userId, modelIds: ids)
+}
