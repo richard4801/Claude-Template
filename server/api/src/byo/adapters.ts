@@ -12,6 +12,7 @@ import { analyse, type Analysis, type Kind } from './classify.js';
 import { note } from '../lib/failure.js';
 import { availabilityNote, HfLiveCatalog, type HfLiveEntry, type HfLiveOpts } from './hfCatalog.js';
 
+import { friendlyName } from './names.js';
 import { PRESETS, type GenericSpec, type ProviderKind, type ProviderPreset } from './presets.js';
 export type { ProviderKind };
 export type Price = { basis: 'per_run' | 'per_second'; costUsd: number; source: 'provider' | 'owner' };
@@ -776,7 +777,9 @@ export class GenericAdapter implements ProviderAdapter {
       live = (Array.isArray(items) ? items : []).map((m: any) => {
         const id = at(m, L.idAt), kind = L.typeMap[String(at(m, L.typeAt) ?? '').toLowerCase()];
         const holder = L.schemasAt ? (at(m, L.schemasAt) as any[] | undefined)?.find(x => !L.whereAt || at(x, L.whereAt) === L.whereIs) : m;
-        return { id, name: String(at(m, L.nameAt) ?? id).slice(0, 120), kind, description: L.descriptionAt ? at(m, L.descriptionAt) ?? null : null, schema: holder ? at(holder, L.schemaAt) ?? {} : {} };
+        // A list that names a model by its id only (WaveSpeed: name = model_id): the curated name, else one made from the id.
+        const curatedName = this.g.curated.find(c => c.id === id)?.name;
+        return { id, name: typeof id === 'string' ? friendlyName(id, curatedName ?? at(m, L.nameAt)) : '', kind, description: L.descriptionAt ? at(m, L.descriptionAt) ?? null : null, schema: holder ? at(holder, L.schemaAt) ?? {} : {} };
       }).filter(m => typeof m.id === 'string' && this.validRef(m.id) && !!m.kind);
     }
     const named = new Set(live.map(m => m.id));
