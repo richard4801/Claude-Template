@@ -234,7 +234,15 @@ final class PerfRequestTests: XCTestCase {
         print("PERF after:  \(after)")
         XCTAssertEqual(before.launch, 20)
         XCTAssertEqual(after.launch, 20, "a cold launch needs every list once")
-        XCTAssertLessThan(after.launchMs * 2, before.launchMs, "the launch's requests go side by side")
+        // Wall-clock on a shared CI runner: one slow pass (948 ms vs 900, run 46167522571) isn't a regression, so the
+        // timing is the median of three passes each way (the counts above are exact and stay single-pass).
+        var befores = [before.launchMs], afters = [after.launchMs]
+        for _ in 0..<2 {
+            befores.append(await measure(legacy: true).launchMs)
+            afters.append(await measure(legacy: false).launchMs)
+        }
+        let median = { (xs: [Int]) -> Int in xs.sorted()[xs.count / 2] }
+        XCTAssertLessThan(median(afters) * 2, median(befores), "the launch's requests go side by side (\(afters) vs \(befores))")
         XCTAssertEqual(before.screens, 11)
         XCTAssertEqual(after.screens, 0, "lists the live stream keeps current aren't refetched by a screen appearing")
         XCTAssertEqual(before.reactivate3, 57)
