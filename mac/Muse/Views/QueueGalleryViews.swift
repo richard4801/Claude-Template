@@ -192,6 +192,7 @@ struct GalleryView: View {
                             RSeg([(GalleryTab.tests, "Tests \(store.takes.count)"), (GalleryTab.final, "Final \(store.takes.filter(\.isFinal).count)")], selection: $store.galleryTab)
                                 .frame(width: 240)
                         }
+                        .fixedSize() // the controls keep their width; the subtitle wraps instead of clipping Import
                     }
                     // Mine / Everyone (owner only) on its own line: the title's row is full (Import, collections, Tests | Final).
                     if store.isOwner {
