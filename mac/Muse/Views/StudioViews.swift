@@ -360,12 +360,15 @@ struct MemberRow: View {
                 Text(m.lastActiveAt.map { "Active \(Self.ago($0))" } ?? "Not active yet").scaled(t.scale.caption, t.roles.ink2).lineLimit(1)
                 // Member privacy (owner 2026-11-28): the models they can use, and the checklist that changes it.
                 if !m.isOwner {
-                    HStack(spacing: Space.s2) {
+                    // Two lines: the column is narrow, so the names get the whole width and the link never wraps.
+                    HStack(spacing: Space.s1) {
                         Ph("user-circle", 12).foregroundStyle(t.roles.ink2)
-                        Text(PrivacyText.assignedSummary(m)).scaled(t.scale.caption, m.assignedModels.isEmpty ? t.roles.ink2 : t.roles.ink).lineLimit(1)
-                        LinkText("Assign models") { assignOpen = true }
-                            .popover(isPresented: $assignOpen, arrowEdge: .bottom) { AssignModelsSheet(memberId: m.id) { assignOpen = false } }
+                        Text(PrivacyText.assignedSummary(m)).scaled(t.scale.caption, m.assignedModels.isEmpty ? t.roles.ink2 : t.roles.ink)
+                            .lineLimit(1).truncationMode(.tail).help(PrivacyText.assignedSummary(m))
                     }
+                    LinkText("Assign models") { assignOpen = true }
+                        .fixedSize()
+                        .popover(isPresented: $assignOpen, arrowEdge: .bottom) { AssignModelsSheet(memberId: m.id) { assignOpen = false } }
                     // Review mode: a popover is its own window, so the checklist is drawn in place.
                     if SnapshotRunner.dir != nil && SnapshotRunner.state.overlay == "assign_models"
                         && store.members.first(where: { !$0.isOwner })?.id == m.id {
