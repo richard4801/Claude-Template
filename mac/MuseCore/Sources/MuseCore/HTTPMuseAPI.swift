@@ -708,9 +708,11 @@ public final class HTTPMuseAPI: MuseAPI, ClaudeVideoUploading, @unchecked Sendab
     public func disconnectAccount(modelId: String, platform: Platform) async throws {
         _ = try await send(request("DELETE", "v1/models/\(modelId)/accounts/\(platform.rawValue)"))
     }
-    public func listPosts(state: String?) async throws -> [Post] {
-        let list: [Post]
-        if let state, let q = state.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) { list = try await call("GET", "v1/posts?state=\(q)") } else { list = try await call("GET", "v1/posts") }
+    public func listPosts(state: String?) async throws -> [Post] { try await listPosts(state: state, scope: nil) }
+    public func listPosts(state: String?, scope: OwnerScope?) async throws -> [Post] {
+        var base = "v1/posts"
+        if let state, let q = state.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) { base += "?state=\(q)" }
+        let list: [Post] = try await call("GET", OwnerScope.path(base, scope))
         return list.map(absolutize)
     }
     public func createPost(_ req: CreatePostRequest) async throws -> Post { absolutize(try await call("POST", "v1/posts", req)) }
@@ -722,7 +724,8 @@ public final class HTTPMuseAPI: MuseAPI, ClaudeVideoUploading, @unchecked Sendab
     }
     public func deletePost(id: String) async throws { _ = try await send(request("DELETE", "v1/posts/\(id)")) }
 
-    public func listJobs() async throws -> [Job] { (try await call("GET", "v1/jobs") as [Job]).map(absolutize) }
+    public func listJobs() async throws -> [Job] { try await listJobs(scope: nil) }
+    public func listJobs(scope: OwnerScope?) async throws -> [Job] { (try await call("GET", OwnerScope.path("v1/jobs", scope)) as [Job]).map(absolutize) }
     public func createJob(_ req: JobRequest) async throws -> Job { absolutize(try await call("POST", "v1/jobs", req)) }
     public func removeJob(id: String) async throws { _ = try await send(request("DELETE", "v1/jobs/\(id)")) }
 
@@ -740,7 +743,8 @@ public final class HTTPMuseAPI: MuseAPI, ClaudeVideoUploading, @unchecked Sendab
         do { _ = try await send(request("POST", "v1/queue/run", body: try encoder.encode(Empty()))) } catch let e as ApiError where e.code == "http_404" || e.code == "not_found" {}
     }
 
-    public func listTakes() async throws -> [Take] { (try await call("GET", "v1/takes") as [Take]).map(absolutize) }
+    public func listTakes() async throws -> [Take] { try await listTakes(scope: nil) }
+    public func listTakes(scope: OwnerScope?) async throws -> [Take] { (try await call("GET", OwnerScope.path("v1/takes", scope)) as [Take]).map(absolutize) }
     public func setTakeStatus(id: String, status: String) async throws -> Take { absolutize(try await call("PATCH", "v1/takes/\(id)", SetTakeStatusRequest(status: status))) }
     public func deleteTake(id: String) async throws { _ = try await send(request("DELETE", "v1/takes/\(id)")) }
     public func shoot(_ req: ShootRequest) async throws -> [Take] { (try await call("POST", "v1/shoots", req) as [Take]).map(absolutize) }

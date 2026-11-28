@@ -12,7 +12,8 @@ extension AppStore {
         let api = self.api
         // Performance pass: side by side instead of two round trips per model one after another (same request count).
         let ids = models.map(\.id)
-        async let postsReply = attempt { try await api.listPosts(state: nil) }
+        let postsScope = ownerScopeQuery(.posts) // member privacy: the owner's Posts list Mine or Everyone
+        async let postsReply = attempt { try await api.listPosts(state: nil, scope: postsScope) }
         let perModel = await withTaskGroup(of: (String, Lora?, [Account]?).self) { group in
             for id in ids {
                 group.addTask {
@@ -36,7 +37,7 @@ extension AppStore {
     /// The Posts screen appeared: refetch only when the list (kept current by `post` events) is over a minute old.
     func loadPostsIfStale() async {
         guard !listFreshness.isFresh("posts", maxAge: Self.listMaxAge) else { return }
-        if let fresh = try? await api.listPosts(state: nil) { posts = fresh }
+        if let fresh = try? await api.listPosts(state: nil, scope: ownerScopeQuery(.posts)) { posts = fresh }
         listFreshness.mark("posts")
     }
 
@@ -291,7 +292,7 @@ extension AppStore {
     /// A scheduled-post notification was clicked.
     func openScheduledPost(_ id: String) {
         perform { [self] in
-            if let fresh = try? await api.listPosts(state: nil) { posts = fresh }
+            if let fresh = try? await api.listPosts(state: nil, scope: ownerScopeQuery(.posts)) { posts = fresh }
             guard let p = posts.first(where: { $0.id == id }) else {
                 showToast("That post was cancelled")
                 return

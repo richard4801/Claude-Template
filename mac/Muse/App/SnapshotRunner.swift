@@ -187,6 +187,7 @@ enum SnapshotRunner {
             store.suite.picker = nil
             state.overlay = nil
             store.themeID = .a
+            await privacyShots(store, dir: dir)   // Member privacy (owner 2026-11-28): hand-over and Mine / Everyone
             await settingsShots(store, dir: dir)   // Settings (owner-approved redesign 2026-11-09): every section, four themes
             await outfitShots(store, dir: dir)   // Outfits: the new outfit's angles full size (owner 2026-11-08)
             await linkImportShots(store, dir: dir)   // Import a video from a link (owner 2026-11-08)   // Settings redesign (owner 2026-11-08): before and the proposed mock
@@ -1072,6 +1073,12 @@ enum SnapshotRunner {
         guard doc > viewport + 4 else { return "FITS \(name) content \(Int(doc)) <= viewport \(Int(viewport))" }
         let mid = sv.convert(NSPoint(x: sv.bounds.midX, y: sv.bounds.midY), to: nil)
         func offset() -> CGFloat { sv.contentView.bounds.origin.y }
+        // Start at the top: a page left scrolled to its end (one that overflows by only a little) can't move further down.
+        if offset() >= doc - viewport - 1 {
+            sv.contentView.scroll(to: .zero)
+            sv.reflectScrolledClipView(sv.contentView)
+            try? await Task.sleep(for: .seconds(0.3))
+        }
         // 1. Through the app, as a real event: NSApp.sendEvent runs local event monitors (a monitor that swallows
         //    scrolls makes this fail).
         let start = offset()

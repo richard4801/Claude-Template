@@ -71,6 +71,7 @@ final class ApiServerTests: XCTestCase {
         XCTAssertEqual(auth.user.role, "member")
         XCTAssertTrue(auth.token.hasPrefix("muse_"))
         await member.setToken(auth.token)
+        try await handOwnersModels(boss, to: auth.user.id)
         await expect("email_taken") {
             _ = try await self.client().signUp(SignUpRequest(studioName: "", email: email, password: "pw-12345678", attestAdultRightsOriginal: true, attestLabelAi: true))
         }

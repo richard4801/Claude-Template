@@ -186,12 +186,18 @@ public protocol LibraryQueueAPI: Sendable {
     func queueShot(_ req: ShotRequest) async throws -> QueuedShot
     /// GET /v1/suite/queue: newest first (a member's own; the owner sees the studio's).
     func queuedShots() async throws -> [QueuedShot]
+    /// The same with the owner's Mine / Everyone (`?scope=`).
+    func queuedShots(scope: OwnerScope?) async throws -> [QueuedShot]
     /// POST /v1/suite/queue/{id}/estimate: today's price.
     func estimateQueued(_ id: String) async throws -> QueuedEstimate
     /// POST /v1/suite/queue/{id}/run {confirm: true}: only after the person confirmed the price.
     func runQueued(_ id: String) async throws -> QueueRunResult
     /// DELETE /v1/suite/queue/{id}: nothing was held.
     func removeQueued(_ id: String) async throws
+}
+
+public extension LibraryQueueAPI {
+    func queuedShots(scope: OwnerScope?) async throws -> [QueuedShot] { try await queuedShots() }
 }
 
 struct LibraryCollectionBody: Encodable {
@@ -240,7 +246,8 @@ extension HTTPMuseAPI: LibraryQueueAPI {
         r.dryRun = nil
         return try await suiteCall("POST", "v1/suite/queue", body: json(r))
     }
-    public func queuedShots() async throws -> [QueuedShot] { try await suiteCall("GET", "v1/suite/queue") }
+    public func queuedShots() async throws -> [QueuedShot] { try await queuedShots(scope: nil) }
+    public func queuedShots(scope: OwnerScope?) async throws -> [QueuedShot] { try await suiteCall("GET", OwnerScope.path("v1/suite/queue", scope)) }
     public func estimateQueued(_ id: String) async throws -> QueuedEstimate {
         try await suiteCall("POST", "v1/suite/queue/\(Self.pathKey(id))/estimate", body: json([String: String]()))
     }

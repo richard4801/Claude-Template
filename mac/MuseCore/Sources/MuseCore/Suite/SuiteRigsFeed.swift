@@ -582,8 +582,12 @@ public struct SuiteFeedQuery: Hashable, Sendable {
     public var limit: Int?
     /// One Library collection's takes and photos only (no pending jobs, no queue).
     public var collection: String?
+    /// Owner only: "mine" (default) or "all" (member privacy's Mine / Everyone); nil sends nothing.
+    public var scope: String?
 
-    public init(tool: [String] = [], status: [String] = [], model: String? = nil, cursor: String? = nil, limit: Int? = nil, collection: String? = nil) {
+    public init(tool: [String] = [], status: [String] = [], model: String? = nil, cursor: String? = nil, limit: Int? = nil, collection: String? = nil,
+                scope: String? = nil) {
+        self.scope = scope
         self.tool = tool
         self.status = status
         self.model = model
@@ -614,6 +618,7 @@ public struct SuiteFeedQuery: Hashable, Sendable {
         if let c = cursor, !c.isEmpty { parts.append("cursor=" + enc(c)) }
         if let l = limit { parts.append("limit=\(l)") }
         if let c = collection, !c.isEmpty { parts.append("collection=" + enc(c)) }
+        if let s = scope, s == "mine" || s == "all" { parts.append("scope=" + s) }
         return parts.joined(separator: "&")
     }
 

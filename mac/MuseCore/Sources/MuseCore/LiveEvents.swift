@@ -43,6 +43,8 @@ public enum LiveEvents {
 
     /// `model` deletes: the model, her outfits, accounts and unsent posts go (the server deletes them too).
     public static func isModelDelete(_ e: ApiEvent) -> String? { e.type == "model" && e.op == "delete" ? e.id : nil }
+    /// The owner took this model back from the member (member privacy): drop it, don't archive it.
+    public static func isModelTakenBack(_ e: ApiEvent) -> String? { e.type == "model" && e.op == "delete" && e.reason == "unassigned" ? e.id : nil }
 
     /// `outfit` events: upsert; a saved (`ready`) outfit joins its model's list.
     public static func applyOutfit(_ outfits: inout [Outfit], _ models: inout [MuseModel], _ o: Outfit) {

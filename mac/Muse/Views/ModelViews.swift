@@ -180,6 +180,7 @@ struct ProfileView: View {
             VStack(alignment: .leading, spacing: Space.s1) {
                 Text(m.name).scaled(t.scale.display, t.roles.ink).lineLimit(1).accessibilityAddTraits(.isHeader)
                 Text(lookLine(m)).scaled(t.scale.caption, t.roles.ink2).lineLimit(2)
+                ModelSharingLine(model: m)
             }
             Spacer(minLength: Space.s4)
             // Photoshoot is the AI suite's Photo tool (workstream 3): it opens with her preselected.

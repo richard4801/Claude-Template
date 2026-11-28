@@ -453,6 +453,7 @@ struct PostsView: View {
         let m = store.currentModel
         ScreenPage {
             ScreenTitle("Posts") {
+                OwnerScopeSeg(screen: .posts)
                 RSeg([(PostTab.scheduled, "Scheduled \(store.scheduledPosts.count)"), (PostTab.posted, "Posted \(store.postedPosts.count)")], selection: $store.postTab)
                     .frame(width: 260)
             }
@@ -507,6 +508,7 @@ struct PostRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(take?.caption ?? (p.title.isEmpty ? "Take" : TakeText.displayTitle(p.title))).scaled(t.scale.label, t.roles.ink).lineLimit(1)
                 Text(p.caption.isEmpty ? "No caption" : p.caption).scaled(t.scale.caption, t.roles.ink2).lineLimit(1)
+                MakerLine(text: store.madeBy(p.userId, on: .posts))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: Space.s1) { ForEach(p.platforms) { PlatformBadge(platform: $0, size: 20) } }

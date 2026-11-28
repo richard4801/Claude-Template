@@ -12,6 +12,7 @@ struct QueueView: View {
         let rendering = active.contains { $0.isRunning && !$0.isWaiting }
         ScreenPage {
             ScreenTitle("Queue", subtitle: rendering ? "Rendering" : r != nil ? MemberText.waitingToStart : "Nothing rendering") {
+                OwnerScopeSeg(screen: .queue)
                 if active.contains(where: \.isQueued) && r == nil {
                     RButton("Run queue · \(Pricing.money(store.queuedCost))", kind: .action) { store.runQueue() }
                 }
@@ -128,6 +129,7 @@ struct JobRow: View {
                                       j.isPhoto ? PhotoEstimate.photos(max(1, j.request.takes)) // WS19: a Photo run
                                         : "\(Pricing.trimNum(j.lengthSec)) s" + (j.request.takes > 1 ? ", \(j.request.takes) takes" : "")]))
                     .scaled(t.scale.caption, t.roles.ink2).lineLimit(1)
+                MakerLine(text: store.madeBy(j.userId, on: .queue))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Group {
@@ -190,6 +192,11 @@ struct GalleryView: View {
                             RSeg([(GalleryTab.tests, "Tests \(store.takes.count)"), (GalleryTab.final, "Final \(store.takes.filter(\.isFinal).count)")], selection: $store.galleryTab)
                                 .frame(width: 240)
                         }
+                        .fixedSize() // the controls keep their width; the subtitle wraps instead of clipping Import
+                    }
+                    // Mine / Everyone (owner only) on its own line: the title's row is full (Import, collections, Tests | Final).
+                    if store.isOwner {
+                        OwnerScopeSeg(screen: .library).padding(.top, -Space.s3).padding(.bottom, Space.s4)
                     }
                     let list = store.galleryList
                     if store.loading && store.takes.isEmpty {
@@ -246,7 +253,8 @@ struct GalleryTile: View {
         let picked = store.picked.contains(take.id)
         let fresh = store.fresh.contains(take.id)
         Button { store.openTake(take.id) } label: {
-            MediaTile(ref: take.thumb, caption: take.caption, meta: fresh ? "New" : take.isVideo ? "Video" : "Photo", selected: picked)
+            MediaTile(ref: take.thumb, caption: take.caption,
+                      meta: fresh ? "New" : store.madeBy(store.makerOf(take), on: .library) ?? (take.isVideo ? "Video" : "Photo"), selected: picked)
         }
         .buttonStyle(.plain)
         .help("Open \(take.caption)")

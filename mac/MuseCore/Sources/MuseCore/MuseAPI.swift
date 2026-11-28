@@ -57,6 +57,8 @@ public protocol MuseAPI: AnyObject, Sendable {
     func disconnectAccount(modelId: String, platform: Platform) async throws
     /// state: nil for all, or scheduled | handoff | posted | failed.
     func listPosts(state: String?) async throws -> [Post]
+    /// Member privacy: the owner's Mine / Everyone (`?scope=`); nil sends nothing. Others ignore it.
+    func listPosts(state: String?, scope: OwnerScope?) async throws -> [Post]
     func createPost(_ req: CreatePostRequest) async throws -> Post
     /// Cancels a scheduled post.
     func deletePost(id: String) async throws
@@ -95,6 +97,7 @@ public protocol MuseAPI: AnyObject, Sendable {
 
     // Jobs and takes
     func listJobs() async throws -> [Job]
+    func listJobs(scope: OwnerScope?) async throws -> [Job]
     func createJob(_ req: JobRequest) async throws -> Job
     func removeJob(id: String) async throws
     /// POST /v1/jobs/clear-failed ("Clear all failed"): hides every failed job for good (owner: the studio's; member: own).
@@ -105,6 +108,7 @@ public protocol MuseAPI: AnyObject, Sendable {
     /// POST /v1/queue/run: starts the GPU on queued jobs ("Run queue"). Servers that start jobs on their own treat it as a no-op.
     func runQueue() async throws
     func listTakes() async throws -> [Take]
+    func listTakes(scope: OwnerScope?) async throws -> [Take]
     func setTakeStatus(id: String, status: String) async throws -> Take
     func deleteTake(id: String) async throws
     func shoot(_ req: ShootRequest) async throws -> [Take]
@@ -419,4 +423,8 @@ func shortId() -> String { String(UUID().uuidString.lowercased().replacingOccurr
 // Edit suite (workstream 3, 2026-11-08): a default for implementations that don't ask the server.
 public extension MuseAPI {
     func editorFeatures() async throws -> EditorFeatures? { nil }
+    // Member privacy: implementations without Mine / Everyone (demo mode, test doubles) list as before.
+    func listPosts(state: String?, scope: OwnerScope?) async throws -> [Post] { try await listPosts(state: state) }
+    func listJobs(scope: OwnerScope?) async throws -> [Job] { try await listJobs() }
+    func listTakes(scope: OwnerScope?) async throws -> [Take] { try await listTakes() }
 }

@@ -117,6 +117,7 @@ final class ShootPromptApiTests: XCTestCase {
         let mAuth = try await member.signUp(SignUpRequest(studioName: "", email: email, password: "pw-12345678", inviteCode: invite.code,
                                                           attestAdultRightsOriginal: true, attestLabelAi: true))
         await member.setToken(mAuth.token)
+        try await handOwnersModels(boss, to: mAuth.user.id)
         let mp = try await member.shootPreview(req)
         XCTAssertEqual(mp.slots.filter { $0.layer == "reference" }.count, 2)
         _ = await expect("owner_only") { _ = try await member.prompts() }

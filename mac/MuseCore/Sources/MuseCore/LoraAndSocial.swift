@@ -315,6 +315,8 @@ public struct Post: Codable, Hashable, Sendable, Identifiable {
     public var thumb: ImageRef?
     public var createdAt: Int64
     public var postedAt: Int64?
+    /// Who made it (member privacy; nil from older servers).
+    public var userId: String?
 
     public init(id: String, modelId: String, takeId: String, platforms: [Platform], caption: String = "", aiLabel: Bool = false, paidPartnership: Bool = false,
                 when: String = "now", state: String = "handoff", stats: PostStats? = nil, title: String = "", thumb: ImageRef? = nil, createdAt: Int64 = 0,
@@ -335,7 +337,7 @@ public struct Post: Codable, Hashable, Sendable, Identifiable {
         self.stats = stats
     }
 
-    enum CodingKeys: String, CodingKey { case id, modelId, takeId, platforms, caption, aiLabel, paidPartnership, when, state, stats, title, thumb, createdAt, postedAt }
+    enum CodingKeys: String, CodingKey { case id, modelId, takeId, platforms, caption, aiLabel, paidPartnership, when, state, stats, title, thumb, createdAt, postedAt, userId }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -354,6 +356,7 @@ public struct Post: Codable, Hashable, Sendable, Identifiable {
         thumb = c.o(.thumb)
         createdAt = c.v(.createdAt, 0)
         postedAt = c.o(.postedAt)
+        userId = c.o(.userId)
     }
 
     public var isScheduled: Bool { state == "scheduled" }

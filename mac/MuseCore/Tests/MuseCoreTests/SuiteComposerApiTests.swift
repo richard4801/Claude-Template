@@ -43,6 +43,7 @@ final class SuiteComposerApiTests: XCTestCase {
         let auth = try await api.signUp(SignUpRequest(studioName: "", email: email, password: "pw-12345678", inviteCode: invite.code,
                                                       attestAdultRightsOriginal: true, attestLabelAi: true))
         await api.setToken(auth.token)
+        try await handOwnersModels(boss, to: auth.user.id)
         return api
     }
 
@@ -148,10 +149,10 @@ final class SuiteComposerApiTests: XCTestCase {
         XCTAssertTrue(r.prompt.contains(made.name))
         _ = try await boss.suiteEstimate(r)
 
-        // A member sees the studio's places; deleting someone else's is refused.
+        // Member privacy (server 79688477): a member sees only their own places; deleting someone else's is refused.
         let m = try await member(boss)
         let theirs = try await m.suiteLocations()
-        XCTAssertTrue(theirs.contains { $0.id == made.id })
+        XCTAssertFalse(theirs.contains { $0.id == made.id })
         do {
             try await m.deleteSuiteLocation(id: made.id)
             XCTFail("a member can't delete the owner's location")
