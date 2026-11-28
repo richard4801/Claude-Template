@@ -68,6 +68,9 @@ import studio.muse.app.ui.components.press
 import studio.muse.app.ui.theme.Ic
 import studio.muse.app.ui.theme.MuseSpace
 import studio.muse.app.ui.theme.muse
+import studio.muse.app.ui.theme.radii
+import studio.muse.app.ui.theme.roles
+import studio.muse.app.ui.theme.scale
 
 // Settings → Providers (owner), the Mac's bundle 47 flow and words (mac/Muse/Views/Settings/ProvidersSettings.swift):
 // connected providers (key's last 4 or the studio's account, Key refused, model count); Add provider in two steps (pick the
