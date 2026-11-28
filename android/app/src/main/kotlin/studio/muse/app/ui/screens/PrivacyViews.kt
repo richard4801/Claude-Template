@@ -169,7 +169,8 @@ fun ModelSharingRow(model: Model, open: Boolean, onOpen: (Boolean) -> Unit) {
                 T("Shared with ${PrivacyText.sharedWith(live, people)}", muse.scale.caption, r.ink2, maxLines = 1)
                 PrivacyText.madeBy(live.createdBy, st.wallet?.userId ?: "u1", people)?.let { T(it, muse.scale.caption, r.ink2, maxLines = 1) }
             }
-            TextAction(if (open) "Done" else "Share…", { onOpen(!open) })
+            // While the list is open its own Done closes it (one Done, not two).
+            if (!open) TextAction("Share…", { onOpen(true) })
         }
         if (open) ShareModelPanel(live) { onOpen(false) }
     }
