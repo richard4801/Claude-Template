@@ -15,6 +15,7 @@ import { estimateOne } from '../replicate/prices.js';
 /** How many of Replicate's image models the picker lists beyond the curated ones. */
 const BROWSE_IMAGE_MODELS = 40;
 import { modelName, type StepOverrides } from '../images/steps.js';
+import { HF_IMAGE_MODELS } from '../images/higgsfield.js';
 import { sideOf } from '../suite/plan.js';
 import { memberRules, saveMemberRules, type MemberRules } from './members.js';
 import { labelList } from './labels.js';
@@ -216,6 +217,11 @@ export class ModelChoice {
         ...(curated.has(id) ? {} : { browsed: true }),
         limits: noLimits, resolution: null, price: usd == null ? null : { basis: 'per_run', usd: r4(usd) }, inputs });
     }
+    // Higgsfield's image models (Soul 2), on the server's Higgsfield key: every image purpose, a flat price per image
+    // (the 1080p price shown: Photo's size; Outfits and Character photos run at 720p and cost less).
+    for (const h of HF_IMAGE_MODELS)
+      out.push({ model: h.id, name: h.name, kind: 'image', purposes: [...IMAGE_PURPOSES], custom: false, provider: 'higgsfield', notice: null,
+        limits: { ...noLimits, aspectRatios: h.aspects }, resolution: null, price: { basis: 'per_run', usd: r4(h.prices['1080p']) }, inputs });
     // WS5: the studio's custom image models, for every image purpose (Photo, Outfits, Character photos, Background plates).
     for (const c of await this.ctx.suite.byo.catalog({ ...u, studioId, role: 'owner' } as AuthUser)) if (c.kind === 'image') {
       const cc = c as typeof c & { provider?: string };

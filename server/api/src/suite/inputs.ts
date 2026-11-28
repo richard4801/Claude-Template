@@ -129,6 +129,24 @@ export function buildInput(m: ModelSpec, p: ShotPlan, u: MediaUrls): Record<stri
         if (p.kind === 'ref2v') { set(i, 'image_urls', u.refs.slice(0, 10)); set(i, 'video_urls', u.videos.slice(0, 5)); set(i, 'audio_urls', u.audio ? [u.audio] : undefined); }
       }
       break;
+    case 'hf-magi': { // MAGI-2 (open.higgsfield.ai schemas, 2026-11-28): only these fields (additionalProperties false)
+      i.duration = Math.max(4, Math.min(30, Math.round(p.seconds))); i.resolution = '1080p'; i.generate_audio = p.mode === 'remix' ? false : p.audio;
+      i.aspect_ratio = m.aspectRatios.includes(p.aspect) ? p.aspect : '9:16';
+      if (p.seed != null && p.seed >= 0) i.seed = Math.min(4294967295, Math.round(p.seed));
+      if (p.kind === 'i2v') { i.image_url = u.start; set(i, 'end_image_url', u.end); break; }
+      if (p.kind === 'ref2v') {
+        set(i, 'image_urls', u.refs.slice(0, m.refs.images)); set(i, 'video_urls', u.videos.slice(0, m.refs.videos));
+        set(i, 'audio_urls', u.audio ? [u.audio] : undefined);
+        if (!p.prompt.trim()) delete i.prompt; // the prompt is optional here (and must not be blank when sent)
+      }
+      break;
+    }
+    case 'hf-kling-mc': { // Kling 3.0 Motion Control: the character picture moves like the clip; no duration (the clip's length)
+      const o: Record<string, unknown> = { image_url: u.refs[0], video_url: u.videos[0],
+        keep_original_sound: (p.remix?.keepAudio ?? p.recast?.keepAudio ?? true) ? 'yes' : 'no', character_orientation: 'video' };
+      if (p.prompt.trim()) o.prompt = p.prompt.replace(/<Image (\d+)>/g, 'image $1').replace(/<Video 1>/g, 'the source video').slice(0, 2500);
+      return o;
+    }
     case 'hf-genjutsu': // docs.higgsfield.ai genjutsu motion-transfer: video_url, image_urls 1–8, prompt in plain words ("image 1")
       return { video_url: u.videos[0], image_urls: u.refs.slice(0, 8), resolution: p.resolution,
         ...(p.prompt.trim() ? { prompt: p.prompt.replace(/<Image (\d+)>/g, 'image $1').replace(/<Video 1>/g, 'the source video').slice(0, 10000) } : {}) };

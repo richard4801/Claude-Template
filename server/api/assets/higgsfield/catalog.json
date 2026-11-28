@@ -5617,6 +5617,328 @@
     },
     "additionalProperties": false
    }
+  },
+  {
+   "ref": "sand/magi-2/text-to-video",
+   "name": "MAGI-2 — Text to video",
+   "kind": "video",
+   "docs": "https://open.higgsfield.ai/models/sand/magi-2/text-to-video/playground",
+   "readAt": "2026-11-28",
+   "schema": {
+    "type": "object",
+    "required": [
+     "prompt"
+    ],
+    "properties": {
+     "seed": {
+      "type": "integer",
+      "maximum": 4294967295,
+      "minimum": 0
+     },
+     "prompt": {
+      "type": "string",
+      "pattern": "\\S",
+      "maxLength": 20000,
+      "minLength": 1
+     },
+     "duration": {
+      "type": "integer",
+      "default": 5,
+      "maximum": 30,
+      "minimum": 4
+     },
+     "resolution": {
+      "enum": [
+       "1080p"
+      ],
+      "type": "string",
+      "default": "1080p"
+     },
+     "aspect_ratio": {
+      "enum": [
+       "21:9",
+       "16:9",
+       "4:3",
+       "1:1",
+       "3:4",
+       "9:16"
+      ],
+      "type": "string",
+      "default": "16:9"
+     },
+     "generate_audio": {
+      "type": "boolean",
+      "default": true
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "ref": "sand/magi-2/image-to-video",
+   "name": "MAGI-2 — Image to video",
+   "kind": "video",
+   "docs": "https://open.higgsfield.ai/models/sand/magi-2/image-to-video/playground",
+   "readAt": "2026-11-28",
+   "schema": {
+    "type": "object",
+    "required": [
+     "image_url"
+    ],
+    "properties": {
+     "seed": {
+      "type": "integer",
+      "maximum": 4294967295,
+      "minimum": 0
+     },
+     "prompt": {
+      "type": "string",
+      "pattern": "\\S",
+      "maxLength": 20000,
+      "minLength": 1
+     },
+     "duration": {
+      "type": "integer",
+      "default": 5,
+      "maximum": 30,
+      "minimum": 4
+     },
+     "image_url": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://[^/\\s?#]+(?:[/?#]\\S*)?$",
+      "maxLength": 8192
+     },
+     "resolution": {
+      "enum": [
+       "1080p"
+      ],
+      "type": "string",
+      "default": "1080p"
+     },
+     "aspect_ratio": {
+      "enum": [
+       "21:9",
+       "16:9",
+       "4:3",
+       "1:1",
+       "3:4",
+       "9:16"
+      ],
+      "type": "string",
+      "default": "16:9"
+     },
+     "end_image_url": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://[^/\\s?#]+(?:[/?#]\\S*)?$",
+      "maxLength": 8192
+     },
+     "generate_audio": {
+      "type": "boolean",
+      "default": true
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "ref": "sand/magi-2/reference-to-video",
+   "name": "MAGI-2 — Reference to video",
+   "kind": "video",
+   "docs": "https://open.higgsfield.ai/models/sand/magi-2/reference-to-video/playground",
+   "readAt": "2026-11-28",
+   "schema": {
+    "if": {
+     "properties": {
+      "image_urls": {
+       "maxItems": 0
+      },
+      "video_urls": {
+       "maxItems": 0
+      }
+     }
+    },
+    "then": {
+     "required": [
+      "audio_urls"
+     ],
+     "properties": {
+      "audio_urls": {
+       "minItems": 1
+      }
+     }
+    },
+    "type": "object",
+    "properties": {
+     "seed": {
+      "type": "integer",
+      "maximum": 4294967295,
+      "minimum": 0
+     },
+     "prompt": {
+      "type": "string",
+      "pattern": "\\S",
+      "maxLength": 20000,
+      "minLength": 1
+     },
+     "duration": {
+      "type": "integer",
+      "default": 5,
+      "maximum": 30,
+      "minimum": 4
+     },
+     "audio_urls": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uri",
+       "pattern": "^https://[^/\\s?#]+(?:[/?#]\\S*)?$",
+       "maxLength": 8192
+      },
+      "maxItems": 5
+     },
+     "image_urls": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uri",
+       "pattern": "^https://[^/\\s?#]+(?:[/?#]\\S*)?$",
+       "maxLength": 8192
+      },
+      "maxItems": 10
+     },
+     "resolution": {
+      "enum": [
+       "1080p"
+      ],
+      "type": "string",
+      "default": "1080p"
+     },
+     "video_urls": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uri",
+       "pattern": "^https://[^/\\s?#]+(?:[/?#]\\S*)?$",
+       "maxLength": 8192
+      },
+      "maxItems": 5
+     },
+     "aspect_ratio": {
+      "enum": [
+       "21:9",
+       "16:9",
+       "4:3",
+       "1:1",
+       "3:4",
+       "9:16"
+      ],
+      "type": "string",
+      "default": "16:9"
+     },
+     "generate_audio": {
+      "type": "boolean",
+      "default": true
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "ref": "higgsfield-ai/soul/v2/image-to-image",
+   "name": "SOUL V2 — Image to image",
+   "kind": "image",
+   "docs": "https://open.higgsfield.ai/models/higgsfield-ai/soul/v2/image-to-image/playground",
+   "readAt": "2026-11-28",
+   "schema": {
+    "type": "object",
+    "title": "Soul V2 Image to Image",
+    "required": [
+     "prompt",
+     "image_url"
+    ],
+    "properties": {
+     "seed": {
+      "type": "integer",
+      "title": "Seed",
+      "default": null,
+      "maximum": 1000000,
+      "minimum": 1
+     },
+     "prompt": {
+      "type": "string",
+      "title": "Prompt",
+      "description": "Write your prompt here"
+     },
+     "style_id": {
+      "type": "string",
+      "title": "Soul Style",
+      "format": "uuid"
+     },
+     "image_url": {
+      "type": "string",
+      "title": "Reference image",
+      "format": "uri",
+      "minLength": 1
+     },
+     "batch_size": {
+      "enum": [
+       1,
+       4
+      ],
+      "type": "integer",
+      "title": "Result images",
+      "default": 1
+     },
+     "resolution": {
+      "enum": [
+       "720p",
+       "1080p"
+      ],
+      "type": "string",
+      "title": "Resolution",
+      "default": "720p"
+     },
+     "aspect_ratio": {
+      "enum": [
+       "9:16",
+       "16:9",
+       "4:3",
+       "3:4",
+       "1:1",
+       "2:3",
+       "3:2"
+      ],
+      "type": "string",
+      "title": "Aspect Ratio",
+      "default": "4:3"
+     },
+     "enhance_prompt": {
+      "type": "boolean",
+      "title": "Enhance Prompt",
+      "default": true
+     },
+     "custom_reference_id": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "title": "Soul ID",
+      "format": "uuid",
+      "default": null,
+      "description": "ID of a completed Soul ID trained with model_version v2 in your API account. Create one using POST /v1/custom-references."
+     },
+     "custom_reference_strength": {
+      "type": "number",
+      "title": "Soul ID strength",
+      "default": 1.0,
+      "maximum": 1,
+      "minimum": 0,
+      "description": "Strength of the custom reference, from 0 to 1. Used when custom_reference_id is provided."
+     }
+    }
+   }
   }
  ]
 }

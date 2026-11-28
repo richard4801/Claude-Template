@@ -24,7 +24,7 @@ import { putFile, putObject } from '../storage/objects.js';
 import sharp from 'sharp';
 import type { JobRow, WaitingJob } from '../gpu/controller.js';
 import { modelById } from '../suite/registry.js';
-import { GENJUTSU_NO_ACCESS, GENJUTSU_RES, HF_SWAP_MIN_SEC, swapEngineById } from '../engines/purposes.js';
+import { GENJUTSU_NO_ACCESS, GENJUTSU_RES, MAGI_NO_ACCESS, HF_SWAP_MIN_SEC, swapEngineById } from '../engines/purposes.js';
 import type { VideoProvider } from '../suite/providers.js';
 
 type Line = Pick<Ctx['replicate'], 'create' | 'get' | 'cancel' | 'download'>;
@@ -139,6 +139,7 @@ export function failureOf(e: unknown): { message: string; code: string; retryabl
     if (e.kind === 'timeout') return { message: "This took too long and was stopped · you weren't charged", code: 'provider_timeout', retryable: true };
     if (e.kind === 'out_of_credit') return { message: OUT_OF_CREDIT, code: 'provider_out_of_credit', retryable: true };
     if (e.kind === 'unavailable' && e.message === GENJUTSU_NO_ACCESS) return { message: GENJUTSU_NO_ACCESS, code: 'provider_no_access', retryable: false };
+    if (e.kind === 'unavailable' && e.message === MAGI_NO_ACCESS) return { message: MAGI_NO_ACCESS, code: 'provider_no_access', retryable: false };
     // The provider's own words (owner 2026-11-12: Genjutsu Light failed with a bare "Something went wrong").
     const said = providerSaid(e);
     if (e.kind === 'unavailable') return { message: said ?? SOMETHING_WENT_WRONG, code: 'provider_failed', retryable: false };

@@ -25,7 +25,7 @@ import { billedSeconds, modelName as specLabel, shotNote, type ShotPlan } from '
 import { modelById, refFor, type ProviderId } from './registry.js';
 import { fallbackRoute } from './routes.js';
 import { providerLabel } from '../engines/labels.js';
-import { GENJUTSU_NO_ACCESS } from '../engines/purposes.js';
+import { GENJUTSU_NO_ACCESS, MAGI_NO_ACCESS } from '../engines/purposes.js';
 import type { SuiteService } from './service.js';
 import type { ProviderStatus, VideoProvider } from './providers.js';
 
@@ -441,7 +441,7 @@ export class SuiteRunner {
             const canMove = !moved && alt && refusedAtStart;
             if (!canMove) {
               // Say which provider refused, that nothing was charged, and the same model on the other provider to pick.
-              if (refusedAtStart && e.message !== GENJUTSU_NO_ACCESS) {
+              if (refusedAtStart && e.message !== GENJUTSU_NO_ACCESS && e.message !== MAGI_NO_ACCESS) {
                 const why = e.kind === 'out_of_credit' ? 'is out of credit' : e.kind === 'rate_limited' ? 'is busy right now' : 'refused the request (key or service)';
                 (e as ReplicateError & { userMessage?: string }).userMessage = `${providerLabel(provider.id)} ${why} · you weren't charged${other ? ` · pick ${specLabel(other)}` : ''}`;
               }

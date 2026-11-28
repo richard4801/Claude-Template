@@ -10,7 +10,8 @@ import type { Ctx } from '../ctx.js';
 import { CREDIT_RE, errorText, outputUrl, ReplicateError, SAFETY_RE } from '../replicate/client.js';
 import { predictionError } from '../services/replicateVideo.js';
 import type { ProviderId } from './registry.js';
-import { GENJUTSU_NO_ACCESS } from '../engines/purposes.js';
+import { GENJUTSU_NO_ACCESS, MAGI_NO_ACCESS } from '../engines/purposes.js';
+export { MAGI_NO_ACCESS };
 
 const run = promisify(execFile);
 
@@ -129,6 +130,16 @@ export function hfValidation(text: string): HfFieldIssue[] {
   } catch { return []; }
 }
 
+const ACCESS_RE = /contact[\s_-]?sales|not available|unavailable|no access|access (?:denied|required)|not enabled|not allowed|permission|forbidden|enterprise|not authori[sz]ed/i;
+/** A MAGI-2 start refused for access: a 403 / 404, or another 4xx (not busy, not credit) whose words say so. */
+export function magiRefused(ref: string, status: number, text: string) {
+  if (!/^sand\/magi-2\//.test(ref) || status < 400 || status >= 500 || status === 401 || status === 429) return false;
+  if (status === 402 || CREDIT_RE.test(text) || /credit|balance|insufficient/i.test(text)) return false;
+  // A 422 is a schema answer ("Additional properties are not allowed" must stay a request error) unless it names sales.
+  if (status === 422) return /contact[\s_-]?sales/i.test(text);
+  return status === 403 || status === 404 || ACCESS_RE.test(text);
+}
+
 const HF_QUOTES = new Map<string, { usd: number | null; at: number }>();
 const HF_PENDING = new Map<string, Promise<number | null>>();
 export class HiggsfieldProvider implements VideoProvider {
@@ -146,6 +157,9 @@ export class HiggsfieldProvider implements VideoProvider {
     if (res.status === 401) throw new ReplicateError("Higgsfield refused the server's key", 'unavailable', 401);
     // Genjutsu: a 403/404 that isn't about credit means the key's plan has no access to the model (said plainly, no fallback).
     if (/genjutsu/.test(ref) && (res.status === 403 || res.status === 404) && !CREDIT_RE.test(text) && !/credit|balance|insufficient/i.test(text)) throw new ReplicateError(GENJUTSU_NO_ACCESS, 'unavailable', 403);
+    // MAGI-2 is "contact_sales" on Higgsfield: a refusal that isn't about credit means our account isn't let in yet
+    // (said plainly; no fallback, nothing started or charged).
+    if (magiRefused(ref, res.status, text)) throw new ReplicateError(MAGI_NO_ACCESS, 'unavailable', res.status);
     if (res.status === 402 || res.status === 403 || CREDIT_RE.test(text) || /not enough credits/i.test(text)) throw new ReplicateError('Higgsfield is out of credit', 'out_of_credit', res.status);
     if (res.status === 429) throw new ReplicateError('Higgsfield is busy', 'rate_limited', 429);
     if (res.status >= 500) throw new ReplicateError(`Higgsfield is having trouble (${res.status})`, 'unavailable', res.status);

@@ -16,7 +16,7 @@ export type StepOverrides = Partial<Record<ImageStep, string>>;
 const MODEL_NAMES: Record<string, string> = {
   'black-forest-labs/flux-2-pro': 'FLUX.2 [pro]', 'black-forest-labs/flux-2-dev': 'FLUX.2 [dev]', 'black-forest-labs/flux-2-max': 'FLUX.2 [max]',
   'black-forest-labs/flux-2-flex': 'FLUX.2 [flex]', 'qwen/qwen-image-edit-2511': 'Qwen Image Edit 2511', 'qwen/qwen-image-edit-plus': 'Qwen Image Edit Plus',
-  'black-forest-labs/flux-krea-dev': 'FLUX.1 Krea [dev]', 'philz1337x/clarity-upscaler': 'Clarity Upscaler', 'topazlabs/image-upscale': 'Topaz Image Upscale',
+  'higgsfield/soul-2': 'Soul 2', 'black-forest-labs/flux-krea-dev': 'FLUX.1 Krea [dev]', 'philz1337x/clarity-upscaler': 'Clarity Upscaler', 'topazlabs/image-upscale': 'Topaz Image Upscale',
 };
 export const modelName = (id: string) => MODEL_NAMES[id] ?? id;
 

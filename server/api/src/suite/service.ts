@@ -234,7 +234,8 @@ export class SuiteService {
       await Promise.race([run, new Promise<void>(res => { timer = setTimeout(res, 2500); })]);
       clearTimeout(timer);
     }
-    return (m, res) => (m.livePrice ? quotes.get(`${m.id}|${res}`) ?? null : m.resolutions.find(r => r.id === res)?.perSec ?? null);
+    // A live model with a known flat rate (MAGI-2) shows it when no quote came back; the others show no price.
+    return (m, res) => (m.livePrice ? quotes.get(`${m.id}|${res}`) ?? (m.resolutions.find(r => r.id === res)?.perSec || null) : m.resolutions.find(r => r.id === res)?.perSec ?? null);
   }
 
   /**
@@ -616,13 +617,18 @@ export class SuiteService {
       ...(plan.kind === 'i2v' ? { image_url: sample.image, ...(plan.images.end || plan.remix?.frames?.end ? { end_image_url: sample.image } : {}) } : {}),
       ...(plan.kind === 'ref2v' ? { ...(plan.images.refs.length || plan.remix?.personStill ? { image_urls: Array.from({ length: Math.min(10, Math.max(1, plan.images.refs.length + (plan.remix?.personStill ? 1 : 0))) }, () => sample.image) } : {}),
         ...(plan.videos.length ? { video_urls: plan.videos.slice(0, 5).map(() => sample.video) } : {}), ...(plan.audioRef ? { audio_urls: [sample.audio] } : {}) } : {}) };
-    const usd = await (this.providers.higgsfield.quote?.(plan.ref, body) ?? Promise.resolve(null)).catch(() => null);
+    const quoted = await (this.providers.higgsfield.quote?.(plan.ref, body) ?? Promise.resolve(null)).catch(() => null);
+    // A model with a known flat rate (MAGI-2 $0.08/s) is priced at it when Higgsfield gives no quote (a "contact sales"
+    // model may not be quoted for our key); its start still asks Higgsfield, which refuses plainly if we're not let in.
+    const known = m.resolutions.find(r => r.id === plan.resolution)?.perSec ?? 0;
+    const usd = quoted ?? (known > 0 ? known * seconds : null);
+    if (quoted == null && usd != null) plan.notes.push(`Higgsfield gave no quote: priced at the known ${P.money(known)}/s`);
     if (usd == null) throw new ApiError(400, 'price_unavailable', `${specName(m)} has no price right now (Higgsfield didn't quote it) · try again in a minute, or pick another model`);
     const scale = prefs.models?.[m.id]?.priceScale ?? 1;
     plan.billedPerTake = seconds;
     plan.perSec = Math.round((usd / seconds) * scale * 10000) / 10000;
     plan.estimate = Math.round(usd * scale * plan.takes * 10000) / 10000;
-    plan.notes.push(`priced live by Higgsfield: ${P.money(usd * scale)} per take`);
+    if (quoted != null) plan.notes.push(`priced live by Higgsfield: ${P.money(usd * scale)} per take`);
   }
 
   /** Extend's source: a take, clip or upload in this studio, with its length (stored, else the client's `seconds`). */

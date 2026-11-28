@@ -117,6 +117,8 @@ export const placeWords = (text: string | null | undefined) => PLACE_RE.exec(tex
 
 /** Said when the server's Higgsfield key has no access to Genjutsu (a 403/404 that isn't about credit). */
 export const GENJUTSU_NO_ACCESS = "Your Higgsfield plan doesn't include Genjutsu · you weren't charged. Pick another model, or add Genjutsu to the Higgsfield plan.";
+/** Said when Higgsfield won't run MAGI-2 for our key (listed "contact_sales"; Soul 2 and Kling are self-serve). */
+export const MAGI_NO_ACCESS = "MAGI-2 isn't open on our Higgsfield account yet · you weren't charged. Pick another model for now.";
 /** Genjutsu's resolution per MUSE quality (Draft 480p, Standard 720p, HD 1080p). */
 export const GENJUTSU_RES: Record<string, string> = { draft: '480p', standard: '720p', hd: '1080p' };
 
