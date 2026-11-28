@@ -194,7 +194,7 @@ export const SUITE_TOOLS: EditTool[] = [
         const items: { label: string; ref: ImageRef | null }[] = [];
         for (const { i, n } of all.slice(0, 8)) {
           const named = i.uploadId ?? (i.takeId ? { takeId: i.takeId } : i.url ? { url: i.url } : i.key ? { url: `/uploads/${i.key.replace(/^\/?uploads\//, '')}` } : null);
-          const ref = named ? await sentImagesOf(env.ctx).image(env.user.studioId, named as never).catch(() => null) : null;
+          const ref = named ? await sentImagesOf(env.ctx).image(env.user.studioId, named as never, env.user).catch(() => null) : null;
           items.push({ label: `input ${n} · ${i.slot}${i.role ? ` (${i.role})` : ''}${i.label ? ` · ${i.label}` : ''}`, ref });
         }
         const blocks = await seeBlocks(env.ctx, env.user.studioId, items);
@@ -252,7 +252,7 @@ export const SUITE_TOOLS: EditTool[] = [
     inputSchema: obj({ limit: { type: 'integer', minimum: 1, maximum: 30 }, tool: str('shot | photo | swap | recast | extend | …'), collection: str('A Library collection id: only its items', 80) }),
     run: async (env, a) => {
       const f = await feed(env.ctx, env.user, { ...(typeof a.limit === 'number' ? { limit: a.limit } : { limit: 10 }), ...(typeof a.tool === 'string' && a.tool ? { tool: a.tool } : {}),
-        ...(typeof a.collection === 'string' && a.collection ? { collection: a.collection } : {}) });
+        ...(typeof a.collection === 'string' && a.collection ? { collection: a.collection } : {}), scope: 'all' /* the owner's Claude: everyone's; a member's: their own */ });
       return { items: f.items.map(x => { const i = x as Record<string, unknown>; return { id: i.id, kind: i.kind, status: i.status, tool: i.tool, title: i.title, modelName: i.modelName, summary: i.summary, createdAt: i.createdAt,
         ...(i.kind === 'take' ? { takeId: i.id, watch: true } : {}) }; }) };
     },

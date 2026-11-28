@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { and, eq } from 'drizzle-orm';
+import { canSeeRow } from '../auth/access.js';
 import { z } from 'zod';
 import type { AuthUser, Ctx } from '../ctx.js';
 import { uploads } from '../db/schema.js';
@@ -31,7 +32,7 @@ export const AttachmentsInput = z.array(z.object({ uploadId: z.string().min(1).m
 /** The studio's confirmed image upload, its bytes checked (type and size). */
 export async function uploadImage(ctx: Ctx, u: AuthUser, uploadId: string) {
   const [up] = await ctx.db.select().from(uploads).where(and(eq(uploads.id, uploadId), eq(uploads.studioId, u.studioId)));
-  if (!up) throw notFound('Upload');
+  if (!up || !canSeeRow(u, up.createdBy)) throw notFound('Upload'); // member privacy: only their own uploads
   if (up.state !== 'ready') throw new ApiError(409, 'upload_not_ready', `${uploadId}: the upload isn't confirmed yet`);
   const kind = TYPES[up.contentType.toLowerCase()];
   if (up.kind !== 'image' || !kind) throw badRequest(`${uploadId}: attach a JPEG, PNG, WebP or HEIC image`);
@@ -83,7 +84,7 @@ export async function storeAttachments(ctx: Ctx, u: AuthUser, threadId: string, 
   const videos = new Map<string, Attachment>();
   for (const id of ids) {
     const [up] = await ctx.db.select().from(uploads).where(and(eq(uploads.id, id), eq(uploads.studioId, u.studioId)));
-    if (!up || !/^video\//i.test(up.contentType)) continue;
+    if (!up || !canSeeRow(u, up.createdBy) || !/^video\//i.test(up.contentType)) continue;
     if (up.state !== 'ready') throw new ApiError(409, 'upload_not_ready', `${id}: the upload isn't confirmed yet`);
     if ((up.bytes ?? 0) > MAX_VIDEO_BYTES) throw badRequest(`${id}: at most 2 GB a video`);
     videos.set(id, { id: uid('att'), uploadId: id, key: up.storageKey, mimeType: up.contentType, bytes: up.bytes ?? 0, width: 0, height: 0, video: true });

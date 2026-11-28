@@ -275,6 +275,7 @@ describe('model tools on a fake Replicate', () => {
 
   it('archive: hidden everywhere, no new work, owner-only list, restore', async () => {
     const m2 = (await owner.req('POST', '/v1/models', { name: 'Old model', age: 30, niche: 'x' })).body;
+    await owner.req('PUT', `/v1/models/${m2.id}/members`, { userIds: [tess.id] }); // member privacy: handed to tess
     expect((await tess.req('POST', `/v1/models/${m2.id}/archive`)).status).toBe(403);
     expect((await owner.req('POST', `/v1/models/${m2.id}/archive`)).body).toMatchObject({ archived: true });
     expect((await tess.req('GET', '/v1/models')).body.some((m: any) => m.id === m2.id)).toBe(false);

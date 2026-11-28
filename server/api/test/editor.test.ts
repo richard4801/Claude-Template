@@ -26,10 +26,10 @@ const FIX = path.join(here, 'fixtures/editor');
 const fx = (n: string) => JSON.parse(fs.readFileSync(path.join(FIX, n), 'utf8'));
 const studioOf = async (a: A) => ((await a.ctx.db.execute(sql`select studio_id from users limit 1`)) as any).rows?.[0]?.studio_id as string;
 
-async function videoTake(a: A, studioId: string, o: { id?: string; durationSec?: number; kind?: 'take' | 'shot' } = {}) {
+async function videoTake(a: A, studioId: string, o: { id?: string; durationSec?: number; kind?: 'take' | 'shot'; userId?: string } = {}) {
   const id = o.id ?? `take_${Math.random().toString(16).slice(2, 10)}`;
   await a.ctx.storage.put(`c/${id}.mp4`, Buffer.from('source video'), 'video/mp4');
-  await a.ctx.db.insert(takes).values({ id, studioId, userId: null, kind: o.kind ?? 'take', jobId: null, modelId: null, index: 1, of: 1, title: 'Serum review',
+  await a.ctx.db.insert(takes).values({ id, studioId, userId: o.userId ?? null, kind: o.kind ?? 'take', jobId: null, modelId: null, index: 1, of: 1, title: 'Serum review',
     label: 'HD', engineLabel: 'HD · 2K', cost: 1, seed: 1, status: 'final', thumb: null, prompt: 'p', mediaKey: o.kind === 'shot' ? null : `c/${id}.mp4`,
     media: { durationSec: o.durationSec ?? 10, width: 1080, height: 1920, fps: 30, contentType: 'video/mp4' }, createdAt: Date.now() });
   return id;
@@ -167,7 +167,7 @@ describe('editor AI jobs (mock provider)', () => {
     a = await makeApp();
     ({ owner, members: [member] } = await people(a, 1) as any);
     studioId = await studioOf(a);
-    src = await videoTake(a, studioId, { durationSec: 25 });
+    src = await videoTake(a, studioId, { durationSec: 25, userId: member.id }); // the member's (member privacy); the owner sees it too
   });
   afterAll(async () => { await a.close(); });
   const done = (id: string, c = owner) => until(async () => { const r = (await c.req('GET', `/v1/editor/jobs/${id}`)).body; return r.state !== 'running' ? r : null; });
@@ -346,7 +346,7 @@ describe('editor AI jobs (mock provider)', () => {
     const prodMock = new EditorAiService(prodCtx, new MockProvider(5));
     expect((await prodMock.features()).separate).toMatchObject({ available: false });
     await expect(prodMock.estimate({ id: 'u', studioId, role: 'owner' } as any, { kind: 'separate', source: { takeId: src } })).rejects.toThrow(/coming soon/);
-    const s2 = await videoTake(a, studioId, { durationSec: 25 });
+    const s2 = await videoTake(a, studioId, { durationSec: 25, userId: member.id });
     await owner.req('POST', '/v1/wallets/transfer', { toUserId: member.id, tokens: 500, note: 'test' });
     const est = (await member.req('POST', '/v1/editor/estimate', { kind: 'separate', source: { takeId: s2 } })).body;
     expect(est.usd).toBeCloseTo(Math.max(0.01, (5 + 0.3 * 25) * 0.00115 * 2), 3); // like the clean-up: GPU time × rate × 2

@@ -5,6 +5,7 @@
 // The Mac's ClaudeFilePolicy decides which folders it may write (its save folders and the person's allowed folders);
 // keys and credential paths are refused here and there.
 import { and, eq } from 'drizzle-orm';
+import { canSeeModel, canSeeRow, isOwner } from '../auth/access.js';
 import type { AuthUser, Ctx } from '../ctx.js';
 import { generatedImages, outfits, takes, uploads, type ImageRef } from '../db/schema.js';
 import { suiteLocations } from '../suite/schema.js';
@@ -71,9 +72,9 @@ export class SaveToMac {
   }
 
   /** A take of the studio: its video (renders, edited versions) or still (photos), as stored (original quality). */
-  async take(u: Pick<AuthUser, 'studioId'>, id: string): Promise<Source> {
+  async take(u: Pick<AuthUser, 'studioId' | 'id' | 'role'>, id: string): Promise<Source> {
     const [t] = await this.ctx.db.select().from(takes).where(and(eq(takes.id, id), eq(takes.studioId, u.studioId)));
-    if (!t) throw new ApiError(404, 'not_found', `${id} is not a take of this studio now (deleted, or not a take id) · suite_feed or library lists the current ids`);
+    if (!t || !canSeeRow(u, t.userId)) throw new ApiError(404, 'not_found', `${id} is not a take of this studio now (deleted, or not a take id) · suite_feed or library lists the current ids`);
     const video = t.kind !== 'shot';
     const title = t.title || t.label;
     if (t.mediaKey) {
@@ -89,8 +90,9 @@ export class SaveToMac {
   }
 
   /** An upload of the studio (an attached image or video, a sound, an Edit upload). */
-  async upload(u: Pick<AuthUser, 'studioId'>, id: string): Promise<Source> {
-    const [r] = await this.ctx.db.select().from(uploads).where(and(eq(uploads.id, id), eq(uploads.studioId, u.studioId)));
+  async upload(u: Pick<AuthUser, 'studioId' | 'id' | 'role'>, id: string): Promise<Source> {
+    const [r0] = await this.ctx.db.select().from(uploads).where(and(eq(uploads.id, id), eq(uploads.studioId, u.studioId)));
+    const r = r0 && canSeeRow(u, r0.createdBy) ? r0 : undefined; // member privacy: only their own uploads
     // A picture MUSE made (img_…: a place photo …) named as an upload (ci_a64576ec3d2d): saved the same way.
     if (!r && /^img_/.test(id)) return this.generated(u, id);
     if (!r) throw new ApiError(404, 'not_found', `${id} is not an upload of this studio (deleted, or not an upload id)`);
@@ -101,11 +103,11 @@ export class SaveToMac {
   }
 
   /** A saved outfit's full-size picture: front (default), threeQuarter, side, back, or a Dress up face close-up. */
-  async outfit(u: Pick<AuthUser, 'studioId'>, id: string, which: unknown): Promise<Source> {
+  async outfit(u: Pick<AuthUser, 'studioId' | 'id' | 'role'>, id: string, which: unknown): Promise<Source> {
     const pick = (which ?? 'front') as OutfitPicture;
     if (!OUTFIT_PICTURES.includes(pick)) throw badRequest(`picture: one of ${OUTFIT_PICTURES.join(', ')}`);
     const [o] = await this.ctx.db.select().from(outfits).where(and(eq(outfits.id, id), eq(outfits.studioId, u.studioId)));
-    if (!o) throw new ApiError(404, 'not_found', `${id} is not an outfit of this studio (deleted, or not an outfit id) · list_outfits lists them`);
+    if (!o || !(await canSeeModel(this.ctx, u, o.modelId))) throw new ApiError(404, 'not_found', `${id} is not an outfit of this studio (deleted, or not an outfit id) · list_outfits lists them`);
     const i = OUTFIT_PICTURES.indexOf(pick);
     const ref = (i < 4 ? o.angles?.[i] : o.faces?.[i - 4]) ?? null;
     if (!ref) {
@@ -119,9 +121,9 @@ export class SaveToMac {
   }
 
   /** A picture MUSE made for this studio (img_…): a place photo, a character or outfit picture, as stored. */
-  async generated(u: Pick<AuthUser, 'studioId'>, id: string): Promise<Source> {
+  async generated(u: Pick<AuthUser, 'studioId' | 'id' | 'role'>, id: string): Promise<Source> {
     const [g] = await this.ctx.db.select().from(generatedImages).where(and(eq(generatedImages.id, id), eq(generatedImages.studioId, u.studioId)));
-    if (!g) throw new ApiError(404, 'not_found', `${id} is not a picture of this studio (deleted, or not a picture id) · a place's photos: placeId (+ photo)`);
+    if (!g || !canSeeRow(u, g.userId)) throw new ApiError(404, 'not_found', `${id} is not a picture of this studio (deleted, or not a picture id) · a place's photos: placeId (+ photo)`);
     const [place] = g.purpose === 'place_photo' && g.refId
       ? await this.ctx.db.select({ name: suiteLocations.name }).from(suiteLocations).where(and(eq(suiteLocations.id, g.refId), eq(suiteLocations.studioId, u.studioId)))
       : [];
@@ -133,9 +135,9 @@ export class SaveToMac {
   }
 
   /** A place's photo (her world's places and the studio's): `photo` is its number from 1 (default the cover). */
-  async place(u: Pick<AuthUser, 'studioId'>, id: string, photo: unknown): Promise<Source> {
+  async place(u: Pick<AuthUser, 'studioId' | 'id' | 'role'>, id: string, photo: unknown): Promise<Source> {
     const [r] = await this.ctx.db.select().from(suiteLocations).where(and(eq(suiteLocations.id, id), eq(suiteLocations.studioId, u.studioId)));
-    if (!r) throw new ApiError(404, 'not_found', `${id} is not a place of this studio (deleted, or not a place id)`);
+    if (!r || !(isOwner(u) || (r.modelId ? await canSeeModel(this.ctx, u, r.modelId) : r.createdBy === u.id))) throw new ApiError(404, 'not_found', `${id} is not a place of this studio (deleted, or not a place id)`);
     const imgs = imagesOf(r);
     if (!imgs.length) throw new ApiError(404, 'no_picture', `${r.name} has no photo yet`);
     if (photo !== undefined && photo !== null && (typeof photo !== 'number' || !Number.isInteger(photo) || photo < 1)) throw badRequest('photo: the place photo\'s number, from 1');
@@ -149,7 +151,7 @@ export class SaveToMac {
   }
 
   /** What Claude named → the file to save (exactly one of takeId, uploadId, outfitId, imageId, placeId). */
-  async source(u: Pick<AuthUser, 'studioId'>, a: Record<string, unknown>): Promise<Source> {
+  async source(u: Pick<AuthUser, 'studioId' | 'id' | 'role'>, a: Record<string, unknown>): Promise<Source> {
     const id = (k: string) => (typeof a[k] === 'string' && (a[k] as string).trim() ? (a[k] as string).trim() : '');
     const given = (['takeId', 'uploadId', 'outfitId', 'imageId', 'placeId'] as const).filter(k => id(k));
     if (given.length !== 1) throw badRequest('Name one file: takeId (a take\'s video or photo), uploadId, outfitId (+ picture), imageId (a picture MUSE made, img_…) or placeId (+ photo)');

@@ -1,6 +1,7 @@
 // The MUSE tools: one list served by the MCP server (owner's Claude app / Claude Code) and by the in-app chat.
 // Agents never spend: create_shot_draft is the furthest any tool goes (an estimate; the owner presses Generate).
 import { and, eq, isNull } from 'drizzle-orm';
+import { modelsWhere } from '../auth/access.js';
 import { z } from 'zod';
 import type { AuthUser, Ctx } from '../ctx.js';
 import { models, outfits } from '../db/schema.js';
@@ -49,7 +50,7 @@ const without = (o: Record<string, unknown>, ...keys: string[]) => Object.fromEn
 export async function characterList(ctx: Ctx, u: AuthUser) {
   const base = ctx.publicBase();
   const abs = (url?: string) => (url && url.startsWith('/') ? `${base}${url}` : url);
-  const rows = await ctx.db.select().from(models).where(and(eq(models.studioId, u.studioId), isNull(models.archivedAt)));
+  const rows = await ctx.db.select().from(models).where(and(eq(models.studioId, u.studioId), isNull(models.archivedAt), modelsWhere(ctx, u))); // member privacy
   const outs = await ctx.db.select({ id: outfits.id, modelId: outfits.modelId, name: outfits.name, state: outfits.state }).from(outfits).where(eq(outfits.studioId, u.studioId));
   return rows.map(m => ({
     id: m.id, name: m.name, age: m.age, niche: m.niche, look: m.look, neverAdd: m.neverAdd, personality: m.personality ?? undefined,

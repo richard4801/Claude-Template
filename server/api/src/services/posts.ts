@@ -3,6 +3,7 @@
 // posted with made-up stats after GEN_MS, like the mock; with "stub" it stays at handoff (no platform read-back yet).
 import { and, desc, eq, lte, min } from 'drizzle-orm';
 import { z } from 'zod';
+import { canSeeModel, canSeeRow, mineWhere, scoped, type Scope } from '../auth/access.js';
 import type { AuthUser, Ctx } from '../ctx.js';
 import { accounts, models, posts, takes } from '../db/schema.js';
 import { badRequest, notFound, ownerOrCreator } from '../errors.js';
@@ -35,12 +36,15 @@ export class PostScheduler {
 
   view(x: PostRow) {
     return compact({ id: x.id, modelId: x.modelId, takeId: x.takeId, title: x.title, thumb: x.thumb ?? undefined, platforms: x.platforms, caption: x.caption,
-      aiLabel: x.aiLabel, paidPartnership: x.paidPartnership, when: x.when, state: x.state, createdAt: x.createdAt, postedAt: x.postedAt, stats: x.stats });
+      aiLabel: x.aiLabel, paidPartnership: x.paidPartnership, when: x.when, state: x.state, createdAt: x.createdAt, postedAt: x.postedAt, stats: x.stats,
+      /* member privacy: who made it (a member sees only their own; the owner's "Mine / Everyone") */ userId: x.userId ?? undefined });
   }
   private emit(x: PostRow) { this.ctx.hub.emit(x.studioId, { type: 'post', post: this.view(x) }); }
 
-  async list(studioId: string, state?: string, modelId?: string) {
+  async list(studioId: string, state?: string, modelId?: string, viewer?: AuthUser, scope: Scope = 'mine') {
     const conds = [eq(posts.studioId, studioId)];
+    const mine = viewer ? mineWhere(viewer, posts.userId, scope) : undefined;
+    if (mine) conds.push(mine);
     if (state) conds.push(eq(posts.state, state as PostRow['state']));
     if (modelId) conds.push(eq(posts.modelId, modelId));
     return (await this.ctx.db.select().from(posts).where(and(...conds)).orderBy(desc(posts.createdAt))).map(x => this.view(x));
@@ -51,9 +55,9 @@ export class PostScheduler {
     if (!p.success) throw badRequest('modelId and takeId are required');
     const b = p.data;
     const [m] = await this.ctx.db.select().from(models).where(and(eq(models.id, b.modelId), eq(models.studioId, user.studioId)));
-    if (!m) throw notFound('Model');
+    if (!m || !(await canSeeModel(this.ctx, user, m.id))) throw notFound('Model');
     const [t] = await this.ctx.db.select().from(takes).where(and(eq(takes.id, b.takeId), eq(takes.studioId, user.studioId)));
-    if (!t) throw notFound('Take');
+    if (!t || !canSeeRow(user, t.userId)) throw notFound('Take');
     const platforms = [...new Set(b.platforms ?? [])].map(platformOf);
     if (!platforms.length) throw badRequest('Pick at least one account');
     const linked = await this.ctx.db.select().from(accounts).where(eq(accounts.modelId, m.id));
@@ -76,10 +80,11 @@ export class PostScheduler {
 
   async remove(user: AuthUser, id: string) {
     const [p] = await this.ctx.db.select({ userId: posts.userId }).from(posts).where(and(eq(posts.id, id), eq(posts.studioId, user.studioId)));
+    if (p && !canSeeRow(user, p.userId)) throw notFound('Post');
     if (p) ownerOrCreator(user, p.userId, 'post');
     const r = await this.ctx.db.delete(posts).where(and(eq(posts.id, id), eq(posts.studioId, user.studioId))).returning();
     if (!r.length) throw notFound('Post');
-    this.ctx.hub.emit(user.studioId, { type: 'post', op: 'delete', id });
+    this.ctx.hub.emit(user.studioId, v => (v.role === 'owner' || v.userId === p?.userId ? scoped({ type: 'post', op: 'delete', id }) : null));
   }
 
   /** Stage 1: the client opens each app with the caption on the clipboard. */
@@ -133,7 +138,7 @@ export class PostScheduler {
   async connect(user: AuthUser, modelId: string, platform: string) {
     const k = platformOf(platform);
     const [m] = await this.ctx.db.select().from(models).where(and(eq(models.id, modelId), eq(models.studioId, user.studioId)));
-    if (!m) throw notFound('Model');
+    if (!m || !(await canSeeModel(this.ctx, user, m.id))) throw notFound('Model');
     // Stub: no platform developer apps yet, so "connecting" links the handle after a short delay, like the mock.
     await new Promise(r => setTimeout(r, Math.min(this.ctx.config.GEN_MS, 900)));
     const a = { studioId: user.studioId, modelId: m.id, platform: k, handle: handleFor(k, m.name), connectedAt: Date.now(), canPostDirect: false, connectedBy: user.id };

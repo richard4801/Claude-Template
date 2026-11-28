@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { and, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
+import { canSeeRow, mineWhere } from '../auth/access.js';
 import { z } from 'zod';
 import type { AuthUser, Ctx } from '../ctx.js';
 import { POOL_SLOTS, studioSeeds, takes, templateFavourites, templates, users, type ImageRef, type TemplateLayers, type VariationPool } from '../db/schema.js';
@@ -128,14 +129,14 @@ export class TemplateService {
   async detail(u: AuthUser, id: string) {
     const t = await this.visible(u, id);
     const recent = await this.ctx.db.select({ id: takes.id, thumb: takes.thumb, createdAt: takes.createdAt }).from(takes)
-      .where(and(eq(takes.templateId, t.id), eq(takes.studioId, u.studioId), isNotNull(takes.thumb))).orderBy(desc(takes.createdAt)).limit(6);
+      .where(and(eq(takes.templateId, t.id), eq(takes.studioId, u.studioId), isNotNull(takes.thumb), mineWhere(u, takes.userId, 'all'))).orderBy(desc(takes.createdAt)).limit(6); // a member: their own
     return { ...(await this.view(t, u)), recent };
   }
 
   /** The shot behind "Save as template": its layers, unless they belong to someone else's template. */
   private async shotSource(u: AuthUser, shotId: string) {
     const [s] = await this.ctx.db.select().from(takes).where(and(eq(takes.id, shotId), eq(takes.studioId, u.studioId)));
-    if (!s) throw notFound('Shot');
+    if (!s || !canSeeRow(u, s.userId)) throw notFound('Shot'); // member privacy
     if (s.templateId && s.templateOwnerId !== u.id) {
       throw new ApiError(403, 'template_hidden', 'This photo was made with someone else’s template, so its look can’t be saved. Use that template instead.');
     }
@@ -183,7 +184,7 @@ export class TemplateService {
       if (poolIsEmpty(pool)) pool = suggestPool(layers, b.name);
       if (b.coverTakeId) {
         const [t] = await this.ctx.db.select().from(takes).where(and(eq(takes.id, b.coverTakeId), eq(takes.studioId, u.studioId)));
-        if (!t) throw notFound('Take');
+        if (!t || !canSeeRow(u, t.userId)) throw notFound('Take');
         coverKey = await this.copyCover(t, u.studioId);
       }
     }

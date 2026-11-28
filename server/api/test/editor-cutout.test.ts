@@ -72,7 +72,7 @@ describe.skipIf(!hasFfmpeg)('cut-out job (mock provider)', () => {
   const photo = async (w = 1200, h = 1600) => {
     const id = `shot_${Math.random().toString(16).slice(2, 10)}`;
     await a.ctx.storage.put(`s/${id}.png`, await sharp({ create: { width: w, height: h, channels: 3, background: { r: 20, g: 120, b: 220 } } }).png().toBuffer(), 'image/png');
-    await a.ctx.db.insert(takes).values({ id, studioId, userId: null, kind: 'shot', jobId: null, modelId: null, index: 1, of: 1, title: 'p', label: '', engineLabel: '', cost: 0, seed: 0,
+    await a.ctx.db.insert(takes).values({ id, studioId, userId: (member as any)?.id ?? null, /* the member's own (member privacy) */ kind: 'shot', jobId: null, modelId: null, index: 1, of: 1, title: 'p', label: '', engineLabel: '', cost: 0, seed: 0,
       status: 'final', thumb: null, prompt: '', mediaKey: `s/${id}.png`, media: { width: w, height: h, contentType: 'image/png' }, createdAt: Date.now() });
     return id;
   };
@@ -107,7 +107,7 @@ describe.skipIf(!hasFfmpeg)('cut-out job (mock provider)', () => {
 
   it('refuses a video, a bad tap; "coming soon" on the production mock; the owner\'s switch stops it', async () => {
     const vid = `take_${Math.random().toString(16).slice(2, 10)}`;
-    await a.ctx.db.insert(takes).values({ id: vid, studioId, userId: null, kind: 'take', jobId: null, modelId: null, index: 1, of: 1, title: 'v', label: '', engineLabel: '', cost: 0, seed: 0,
+    await a.ctx.db.insert(takes).values({ id: vid, studioId, userId: (member as any)?.id ?? null, kind: 'take', jobId: null, modelId: null, index: 1, of: 1, title: 'v', label: '', engineLabel: '', cost: 0, seed: 0,
       status: 'final', thumb: null, prompt: '', mediaKey: `c/${vid}.mp4`, media: { durationSec: 5, width: 1080, height: 1920, contentType: 'video/mp4' }, createdAt: Date.now() });
     expect((await owner.req('POST', '/v1/editor/estimate', { kind: 'cutout', source: { takeId: vid } })).body.error).toMatch(/must be a photo/);
     const src = await photo(400, 400);

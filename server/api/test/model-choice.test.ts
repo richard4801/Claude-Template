@@ -52,7 +52,7 @@ describe('model choice · API (mock Suite, simulated GPU, fake Replicate)', () =
     char = await demoModel(owner);
     const [o] = await a.ctx.db.execute(sql`select studio_id from users where id = ${owner.id}`).then((r: any) => r.rows ?? r);
     await a.ctx.db.insert(clips).values({ id: 'c_swap', studioId: o.studio_id, name: 'dance', durationSec: 7.2, width: 720, height: 1280, fps: 30, meta: {}, checks: [],
-      storageKey: 'clips/dance.mp4', createdAt: Date.now() });
+      storageKey: 'clips/dance.mp4', createdBy: member.id /* the member's clip (member privacy); the owner sees it too */, createdAt: Date.now() });
   });
   afterAll(async () => { await a?.close(); await fake?.close(); });
 

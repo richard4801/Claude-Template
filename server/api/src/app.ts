@@ -4,6 +4,7 @@ import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
 import { describeConfig, type Config } from './config.js';
 import type { AuthUser, Ctx } from './ctx.js';
+import { eventGate } from './auth/access.js';
 import { openDb, type DbHandle } from './db/client.js';
 import { sameDatabase } from './db/copy.js';
 import { ApiError } from './errors.js';
@@ -94,6 +95,7 @@ export async function buildApp(config: Config, opts: BuildOptions = {}): Promise
       return t;
     },
   } as Ctx;
+  hub.gate = eventGate(ctx); // member privacy: a member gets only events about what they may see (auth/access.ts)
   ctx.replicate = new ReplicateClient({ token: config.REPLICATE_API_TOKEN, base: config.REPLICATE_API_URL, fetchFn: opts.fetchFn, log: app.log,
     ...(opts.replicateTime ?? {}) });
   ctx.replicateVideo = new ReplicateVideo(ctx);

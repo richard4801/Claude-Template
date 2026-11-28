@@ -2,7 +2,8 @@
 // close-ups, made by New outfit) (plans/api.md "Model tools" §4–6). One hold for the whole run (the
 // sum of per-image estimates), images one after another through the shared Replicate gate, each image's exact cost added,
 // one settle at the end; then the user reviews every image (keep / reject / retry one) and applies what they kept.
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
+import { canSeeModel, memberModelIds } from '../auth/access.js';
 import { resultsOf } from '../claude/results.js';
 import type { AuthUser, Ctx } from '../ctx.js';
 import { models, outfits, toolRuns, type ImageRef, type SheetSlot, type SheetVersion, type ToolItem } from '../db/schema.js';
@@ -62,9 +63,10 @@ export class ToolService {
   }
 
   // ------------------------------------------------------------------ helpers
+  /** A model this person sees (member privacy: one not handed to them is a 404). */
   async modelFor(u: AuthUser, id: string, forWork = true) {
     const [m] = await this.ctx.db.select().from(models).where(and(eq(models.id, id), eq(models.studioId, u.studioId)));
-    if (!m) throw notFound('Model');
+    if (!m || !(await canSeeModel(this.ctx, u, m.id))) throw notFound('Model');
     if (forWork && m.archivedAt) throw new ApiError(409, 'model_archived', 'This model is archived · restore her in Settings → Archived models');
     return m;
   }
@@ -74,7 +76,7 @@ export class ToolService {
   }
   private async row(u: AuthUser, id: string) {
     const [r] = await this.ctx.db.select().from(toolRuns).where(and(eq(toolRuns.id, id), eq(toolRuns.studioId, u.studioId)));
-    if (!r) throw notFound('Run');
+    if (!r || !(await canSeeModel(this.ctx, u, r.modelId))) throw notFound('Run');
     return r;
   }
   view(r: Run, role: string) {
@@ -224,6 +226,8 @@ export class ToolService {
     const conds = [eq(toolRuns.studioId, u.studioId)];
     if (q.modelId) conds.push(eq(toolRuns.modelId, q.modelId));
     conds.push(eq(toolRuns.kind, 'enhance')); // Dress up runs (removed) are no longer listed
+    const vis = await memberModelIds(this.ctx, u); // member privacy: runs on the models they see
+    if (vis) conds.push(inArray(toolRuns.modelId, [...vis, '']));
     const rows = await this.ctx.db.select().from(toolRuns).where(and(...conds)).orderBy(desc(toolRuns.createdAt)).limit(20);
     return rows.map(r => this.view(r, u.role));
   }

@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { and, eq, isNull } from 'drizzle-orm';
+import { canSeeModel, modelsWhere } from '../auth/access.js';
 import type { AuthUser, Ctx } from '../ctx.js';
 import { models, outfits, type ImageRef } from '../db/schema.js';
 import { ASSET_DIR, ASSET_KEYS } from '../images/service.js';
@@ -76,7 +77,7 @@ export async function lookOf(ctx: Ctx, u: AuthUser, o: { modelId?: string | null
   const items: { label: string; ref: ImageRef | null | undefined }[] = [];
   if (o.modelId) {
     const [m] = await ctx.db.select().from(models).where(and(eq(models.id, o.modelId), eq(models.studioId, u.studioId)));
-    if (m) {
+    if (m && (await canSeeModel(ctx, u, m.id))) { // member privacy: a model not handed to them is "missing"
       meta.model = { id: m.id, name: m.name, look: m.look || undefined };
       const slot = (k: string) => m.slots.find(s => s.key === k)?.image;
       for (const [k, label] of o.modelFull ? MODEL_SLOTS : MODEL_SLOTS.slice(0, 1)) if (slot(k)) items.push({ label: `@${m.name} · ${label}`, ref: slot(k) });
@@ -84,7 +85,7 @@ export async function lookOf(ctx: Ctx, u: AuthUser, o: { modelId?: string | null
   }
   if (o.outfitId) {
     const [f] = await ctx.db.select().from(outfits).where(and(eq(outfits.id, o.outfitId), eq(outfits.studioId, u.studioId)));
-    if (f) {
+    if (f && (await canSeeModel(ctx, u, f.modelId))) {
       meta.outfit = { id: f.id, name: f.name, created: dateOf(f.createdAt), description: clip(f.description, 400) || undefined, modelId: f.modelId, state: f.state };
       const tag = `outfit “${f.name}” (${dateOf(f.createdAt)})`;
       // Each picture with its slot, so a misplaced one can be fixed with outfit_reorder (slot side holding the back view).
@@ -98,7 +99,8 @@ export async function lookOf(ctx: Ctx, u: AuthUser, o: { modelId?: string | null
 
 /** The studio's models and their ready outfits (newest first), each with its date and one small thumbnail. */
 export async function castOf(ctx: Ctx, u: AuthUser, o: { modelId?: string; maxImages?: number } = {}) {
-  const ms = (await ctx.db.select().from(models).where(and(eq(models.studioId, u.studioId), isNull(models.archivedAt))))
+  const vis = modelsWhere(ctx, u); // member privacy: the models handed to them and their own
+  const ms = (await ctx.db.select().from(models).where(and(eq(models.studioId, u.studioId), isNull(models.archivedAt), vis)))
     .filter(m => !o.modelId || m.id === o.modelId);
   const fs_ = (await ctx.db.select().from(outfits).where(eq(outfits.studioId, u.studioId)))
     .filter(f => f.state === 'ready' && ms.some(m => m.id === f.modelId)).sort((a, b) => b.createdAt - a.createdAt);

@@ -25,7 +25,7 @@ export const APP_TOOLS: EditTool[] = [
     description: 'The studio\'s generation jobs (newest first: status, progress, what each is making, its takes when done) and the AI Suite shots queued to run later. Use it to watch progress, find a failed job, or tell the person when something is done. For the owner, a failed job also carries `failure`: the provider, model, HTTP status, category (credit, key, validation, content_filter, unreachable, timeout, server, unknown), the provider\'s own message and the stage (submit, poll, download) — never repeat it to a member.',
     inputSchema: obj({ status: str('Only jobs in this state (e.g. running, done, failed)', 20), limit: int('How many jobs (default 20)', 1, 100) }),
     run: async (env, a) => {
-      const [jobs, queued] = await Promise.all([appCall(env.ctx, env.user, 'GET', '/v1/jobs'), appCall(env.ctx, env.user, 'GET', '/v1/suite/queue').catch(() => [])]);
+      const [jobs, queued] = await Promise.all([appCall(env.ctx, env.user, 'GET', '/v1/jobs?scope=all'), appCall(env.ctx, env.user, 'GET', '/v1/suite/queue?scope=all').catch(() => [])]);
       const list = (Array.isArray(jobs) ? jobs : (jobs?.jobs ?? [])) as { status?: string }[];
       const f = typeof a.status === 'string' && a.status ? list.filter(j => j.status === a.status) : list;
       const page = f.slice(0, lim(a.limit, 20));
@@ -82,7 +82,7 @@ export const APP_TOOLS: EditTool[] = [
     inputSchema: obj({ query: str('Words in the prompt, title or template', 80), kind: str('take, photo, edit…', 20), status: { type: 'string', enum: ['test', 'final'] },
       since: { type: 'integer', description: 'Made after (ms)' }, limit: int('How many (default 30)', 1, 100) }),
     run: async (env, a) => {
-      let rows = (await appCall(env.ctx, env.user, 'GET', '/v1/takes')) as { kind?: string; status?: string; createdAt?: number; prompt?: string; title?: string; label?: string; templateName?: string; name?: string }[];
+      let rows = (await appCall(env.ctx, env.user, 'GET', '/v1/takes?scope=all')) as { kind?: string; status?: string; createdAt?: number; prompt?: string; title?: string; label?: string; templateName?: string; name?: string }[];
       const q = typeof a.query === 'string' ? a.query.trim().toLowerCase() : '';
       if (q) rows = rows.filter(r => has(q, r.prompt, r.title, r.label, r.templateName, r.name));
       if (typeof a.kind === 'string' && a.kind) rows = rows.filter(r => r.kind === a.kind);
@@ -144,6 +144,7 @@ export const APP_TOOLS: EditTool[] = [
       const qs = new URLSearchParams();
       if (typeof a.state === 'string' && a.state) qs.set('state', a.state);
       if (typeof a.modelId === 'string' && a.modelId) qs.set('modelId', a.modelId);
+      qs.set('scope', 'all'); // the owner's Claude: everyone's (a member always gets their own)
       return slim({ posts: await appCall(env.ctx, env.user, 'GET', `/v1/posts${qs.size ? `?${qs}` : ''}`) }, 50);
     },
   },

@@ -42,6 +42,51 @@ _Added 2026-11-04._ This is the contract between the apps and the backend. `serv
 
 **Every message in `error` and `Job.error`/`Job.phase` is member-safe** (no GPU, warm-up, steps, start-up or provider names), see "App clean-up" below.
 
+## Member privacy and handing over models (2026-11-28, owner)
+
+A member sees **only their own work** (rows they made: takes, photos, jobs, posts, clips, uploads, collections, studio
+places, queued shots, rigs, imports, edit jobs, Claude chats) **plus the models the owner hands them**, with those models'
+outfits and places. Models a member makes themselves are theirs (the owner sees them too). Owners see everything.
+Server: `server/api/src/auth/access.ts` (every read path asks it; the live-event hub runs its gate on every event a member
+would get). Migration `0043_model_members` (a new table; nothing existing changes).
+
+- **404, never 403** for anything a member may not see (a model not handed to them, its outfits, someone else's take,
+  job, clip, upload, collection, post, place), on reads, media/frames by id, writes and shots ("Model not found",
+  "Outfit not found", "Take not found"). A 403 only on something they *can* see but not change (delete/archive a model
+  they were handed, an outfit someone else made: `owner_only` / `not_yours`, as before).
+- **Shared use**: a member works with a handed-over model as any member could before (shots, photos, swaps, outfits on
+  her, Fill angles, Enhance, LoRA); deleting, archiving and her body slot stay the owner's or her maker's. Outfits belong
+  to the model: one a member makes on her is seen by the owner and every member she is handed to. Each person's takes
+  stay their own.
+- **Live events**: a member gets `model`/`outfit`/`lora`/`account`/`tool` events only for models they see, and
+  `job`/`take`/`post`/`clip`/`collection` events only for their own. Handing a model over sends that member `model` +
+  `outfit` events; taking it back sends `{type:"model", op:"delete", id, reason:"unassigned"}` (drop it locally).
+
+### Owner: who a model is handed to
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/v1/models/:id/members` | | `{modelId, userIds: [userId]}` |
+| PUT | `/v1/models/:id/members` | `{userIds: [userId]}` (members of the studio only; replaces the list; `[]` = nobody) | `{modelId, userIds}` |
+| PUT | `/v1/members/:id/models` | `{modelIds: [modelId]}` (replaces this member's handed-over list) | the Member (below) |
+
+Both PUTs are owner-only (403 `owner_only` for members) and 400 for an owner id or an unknown id. Either form fits the
+Members screen; they write the same table.
+
+**Field changes**
+- `GET /v1/members` / `member` events: each member gets `assignedModels: [{id, name}]` (owners: absent).
+- `GET /v1/models` for an **owner**: each model also has `memberIds: [userId]` (who it is handed to) and `createdBy`.
+  Members get the model view as before, listing only the models they see.
+- `Post` gains `userId` (who made it).
+
+### Owner: "Mine / Everyone"
+
+`?scope=mine|all` on `GET /v1/takes`, `GET /v1/jobs`, `GET /v1/suite/feed`, `GET /v1/suite/queue`, `GET /v1/posts`.
+**Default `mine`**: the owner's own rows plus older rows that never recorded a maker. `all` = everyone's (the "Everyone"
+toggle). A member always gets their own (`scope` is accepted and ignored); any other value is 400. `GET
+/v1/library/collections` lists every collection for the owner (`mine: true` marks theirs) and a member's own for a member;
+a collection's feed (`?collection=`) shows the owner every item in it.
+
 ## App clean-up: provider-neutral MUSE (2026-11-04)
 _Spec: `plans/app-cleanup.md`. This section wins where an older section below disagrees._ Members see results, time and price. Provider names (Replicate, RunPod, H3, Lite, SeedVR2), GPUs, warm-ups, steps and start-up appear **only in owner Settings → Engines**.
 

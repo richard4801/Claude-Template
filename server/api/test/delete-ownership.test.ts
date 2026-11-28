@@ -1,5 +1,7 @@
 // Deleting is for the studio owner or whoever made it: takes, characters, jobs, posts, Dress up/Enhance runs. Another
 // member gets 403 and the thing stays. (Outfits, collections, imports, locations, rigs, references already were.)
+// Member privacy (2026-11-28): someone else's take, or a character not handed to them, is a 404 to a member (it isn't there
+// for them); a character handed to them is still theirs to use, not to delete (403).
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { takes } from '../src/db/schema.js';
@@ -20,10 +22,10 @@ const take = async (id: string, userId: string | null) => {
 };
 
 describe('who may delete', () => {
-  it('a take: its maker or the owner; another member 403; an old take with no maker: the owner only', async () => {
+  it('a take: its maker or the owner; another member 404; an old take with no maker: the owner only', async () => {
     await take('s_m1', m1.id); await take('s_m1b', m1.id); await take('s_old', null);
-    expect((await m2.req('DELETE', '/v1/takes/s_m1')).status).toBe(403);
-    expect((await m2.req('DELETE', '/v1/takes/s_old')).status).toBe(403);
+    expect((await m2.req('DELETE', '/v1/takes/s_m1')).status).toBe(404);
+    expect((await m2.req('DELETE', '/v1/takes/s_old')).status).toBe(404);
     expect((await m1.req('DELETE', '/v1/takes/s_m1')).status).toBe(204);
     expect((await owner.req('DELETE', '/v1/takes/s_m1b')).status).toBe(204);
     expect((await owner.req('DELETE', '/v1/takes/s_old')).status).toBe(204);
@@ -31,6 +33,8 @@ describe('who may delete', () => {
   it('a character: its maker or the owner', async () => {
     const made = await m1.req('POST', '/v1/models', { name: 'Ana' });
     expect(made.status).toBeLessThan(300);
+    expect((await m2.req('DELETE', `/v1/models/${made.body.id}`)).status).toBe(404);
+    expect((await owner.req('PUT', `/v1/models/${made.body.id}/members`, { userIds: [m2.id] })).status).toBe(200);
     expect((await m2.req('DELETE', `/v1/models/${made.body.id}`)).status).toBe(403);
     expect((await m1.req('DELETE', `/v1/models/${made.body.id}`)).status).toBe(204);
   });

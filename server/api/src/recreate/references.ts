@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { canSeeModel, canSeeRow } from '../auth/access.js';
 import { z } from 'zod';
 import type { AuthUser, Ctx } from '../ctx.js';
 import { clips as clipsTable, models, studioSettings, suiteLocations, uploads } from '../db/schema.js';
@@ -595,7 +596,7 @@ export class RecreateReferences {
   }
   private async checkModel(u: AuthUser, modelId: string) {
     const [m] = await this.ctx.db.select({ id: models.id, archivedAt: models.archivedAt }).from(models).where(and(eq(models.id, modelId), eq(models.studioId, u.studioId)));
-    if (!m) throw notFound('Model');
+    if (!m || !(await canSeeModel(this.ctx, u, m.id))) throw notFound('Model'); // member privacy
     if (m.archivedAt) throw new ApiError(409, 'model_archived', 'This model is archived · restore her in Settings → Archived models');
   }
   /** "swap" when the reference's segment can be swapped (the default), else "generate"; a swap asked for and blocked is refused. */
@@ -883,6 +884,7 @@ export class RecreateReferences {
       if (job && job.state !== 'done') throw new ApiError(409, 'job_not_done', 'That shot is still being made · try again when it’s done');
       if (job) t = (await this.ctx.db.select().from(takesTable).where(and(eq(takesTable.jobId, job.id), eq(takesTable.studioId, u.studioId)))).sort((x, y) => x.index - y.index)[0];
     }
+    if (t && !canSeeRow(u, t.userId)) throw badRequest(`take: no video take or job ${b.take}`); // member privacy: someone else's take is not found
     if (!t) throw badRequest(`take: no video take or job ${b.take}`);
     if (!t.mediaKey) throw badRequest('take: it has no video yet');
     const info: TakeInfo = { id: t.id, durationSec: Number(t.media?.durationSec) || 1, width: Number(t.media?.width) || 1080, height: Number(t.media?.height) || 1920, hasAudio: true,

@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { outfits, users } from '../src/db/schema.js';
-import { demoModel, makeApp, people, until, type Client } from './helpers.js';
+import { demoModel, handOver, makeApp, people, until, type Client } from './helpers.js';
 
 describe('outfit page · rename, delete, fill', () => {
   let a: Awaited<ReturnType<typeof makeApp>>, owner: Client, maker: Client, other: Client, m: { id: string }, studioId: string;
@@ -15,6 +15,7 @@ describe('outfit page · rename, delete, fill', () => {
     a = await makeApp({ BALANCE_MODE: 'simulated' });
     ({ owner, members: [maker, other] } = await people(a, 2) as any);
     m = await demoModel(owner);
+    await handOver(owner, m.id, [maker, other]); // member privacy: both work with her
     studioId = (await a.ctx.db.select().from(users).where(eq(users.id, owner.id)))[0]!.studioId;
   });
   afterAll(async () => { await a?.close(); });

@@ -8,7 +8,7 @@ import { openDb } from '../src/db/client.js';
 import { RunpodApi } from '../src/gpu/runpodApi.js';
 import { GPU_OFF_MESSAGE } from '../src/gpu/controller.js';
 import { registryByName } from '../src/claude/registry.js';
-import { client, demoModel, makeApp, people, type Client } from './helpers.js';
+import { client, demoModel, handOver, makeApp, people, type Client } from './helpers.js';
 import { fakeReplicate, TOKEN } from './fakeReplicate.js';
 
 const UPSCALE = JSON.stringify({ '1080p': { usdPerSec: 0.02, gpuSecPerSec: 8 } });
@@ -46,8 +46,9 @@ for (const variant of [
       ({ owner, members: [member] } = await people(a, 1) as any);
       await owner.req('POST', '/v1/wallets/transfer', { toUserId: member.id, tokens: 500 });
       model = (await demoModel(owner)).id;
+      await handOver(owner, model, [member]); // member privacy: the member works with her, on their own clip
       await a.ctx.db.insert(clips).values({ id: 'c_off', studioId: await studioOf(a, owner.id), name: 'dance', durationSec: 6, width: 720, height: 1280, fps: 30,
-        meta: {}, checks: [], storageKey: 'clips/dance.mp4', createdAt: Date.now() });
+        meta: {}, checks: [], storageKey: 'clips/dance.mp4', createdBy: member.id, createdAt: Date.now() });
     });
     afterAll(async () => { await a?.close(); await fake?.close(); });
 
@@ -143,8 +144,9 @@ describe('GPU off · boot', () => {
       const { owner, members: [member] } = await people(a, 1) as { owner: Client; members: Client[] };
       await owner.req('POST', '/v1/wallets/transfer', { toUserId: member!.id, tokens: 500 });
       const model = (await demoModel(owner)).id;
+      await handOver(owner, model, [member!]);
       await a.ctx.db.insert(clips).values({ id: 'c_boot', studioId: await studioOf(a, owner.id), name: 'dance', durationSec: 6, width: 720, height: 1280, fps: 30,
-        meta: {}, checks: [], storageKey: 'clips/dance.mp4', createdAt: Date.now() });
+        meta: {}, checks: [], storageKey: 'clips/dance.mp4', createdBy: member!.id, createdAt: Date.now() });
       const start = (await member!.req('GET', '/v1/wallet')).body;
       const j1 = (await member!.req('POST', '/v1/jobs', { title: 'Edit 1', modelId: model, clipId: 'c_boot', engine: 'h3', steps: 10 })).body;
       const j2 = (await member!.req('POST', '/v1/jobs', { title: 'Edit 2', modelId: model, clipId: 'c_boot', engine: 'h3', steps: 10 })).body;

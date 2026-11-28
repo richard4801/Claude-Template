@@ -58,7 +58,7 @@ describe('gated actions', () => {
 describe('queue_clear_failed (owner bug 2026-11-11: failed jobs kept coming back)', () => {
   const failed = async (id: string, u: AuthUser, title: string) => a.ctx.db.insert(jobs).values({ id, studioId: u.studioId, userId: u.id, kind: 'render', title,
     modelId: '', modelName: '', request: { engine: 'replicate', takes: 1 }, state: 'failed', cost: 0.67, refunded: 0.67, prompt: '', seed: 0, createdAt: Date.now() } as never);
-  const shown = async () => ((await owner.req('GET', '/v1/jobs')).body as any[]).map(j => j.id).sort();
+  const shown = async () => ((await owner.req('GET', '/v1/jobs?scope=all')).body as any[]).map(j => j.id).sort();
 
   it('previews the count and titles, then clears exactly those after ONE Approve; a member only their own', async () => {
     await failed('jf_o1', ownerU, 'ZELPHIRA SUBJECT'); await failed('jf_o2', ownerU, 'Photo · 2 photos'); await failed('jf_m1', memberU, 'Kick test');

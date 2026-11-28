@@ -20,7 +20,8 @@ beforeAll(async () => {
     title: kind === 'shot' ? 'Photo · Pier at dusk' : 'Mia · Living-room dance', label: 'Draft', engineLabel: '', cost: 0, seed: 0, status: 'test' as const, thumb: thumb as any,
     prompt: 'she dances in the living room', mediaKey, createdAt: Date.now() });
   await a.ctx.db.insert(takes).values([take('take_v1', 'take', 's/v1.mp4', 1), take('take_v2', 'take', 's/v2.mp4', 2), take('s_9381c89cde04', 'shot', 'g/still.png'),
-    take('take_rendering', 'take', null), take('s_thumbonly', 'shot', null, 1, { url: 'https://muse.test/uploads/g/thumb.jpg' })]);
+    take('take_rendering', 'take', null), take('s_thumbonly', 'shot', null, 1, { url: 'https://muse.test/uploads/g/thumb.jpg' }),
+    { ...take('take_m1', 'take', 's/v1.mp4', 1), userId: member.id } /* the member's own (member privacy) */]);
   await a.ctx.db.insert(uploads).values([
     { id: 'up_v1', studioId, kind: 'output', storageKey: 's/v1.mp4', contentType: 'video/mp4', bytes: 48 * 1024 * 1024, state: 'ready', createdAt: Date.now() },
     { id: 'up_still', studioId, kind: 'generated', storageKey: 'g/still.png', contentType: 'image/png', bytes: 2_000_000, state: 'ready', createdAt: Date.now() },
@@ -144,7 +145,9 @@ describe('save_to_mac', () => {
     hub.uploadAnswerMs = 30;
     try {
       await checkIn(member, 'files,results,ui,acks,save');
-      expect(await mcp(member, 'save_to_mac', { takeId: 'take_v1' })).toMatchObject({ status: 'waiting_for_approval' });
+      // Member privacy: their own takes (someone else's is not found).
+      expect(JSON.stringify(await mcp(member, 'save_to_mac', { takeId: 'take_v1' }))).toMatch(/not a take of this studio/); // the owner's take: not there for them
+      expect(await mcp(member, 'save_to_mac', { takeId: 'take_m1' })).toMatchObject({ status: 'waiting_for_approval' });
       const x = await nextAsk(member);
       expect(x.toolName).toBe('Save');
       await member.req('POST', `/v1/claude/permissions/${x.id}`, { allow: false });

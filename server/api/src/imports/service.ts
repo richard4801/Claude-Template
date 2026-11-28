@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { canSeeRow } from '../auth/access.js';
 import { z } from 'zod';
 import type { AuthUser, Ctx } from '../ctx.js';
 import { clips, jobs, uploads } from '../db/schema.js';
@@ -146,7 +147,7 @@ export class Imports {
     const b = parse(CreateBody, body);
     if (!('uploadId' in b)) return this.fromServerFetch(u, { url: 'url' in b ? b.url : b.sourceUrl, name: b.name });
     const [up] = await this.ctx.db.select().from(uploads).where(and(eq(uploads.id, b.uploadId), eq(uploads.studioId, u.studioId)));
-    if (!up) throw notFound('Upload');
+    if (!up || !canSeeRow(u, up.createdBy)) throw notFound('Upload'); // member privacy: only their own uploads
     if (!up.contentType.startsWith('video/')) throw badRequest('uploadId: must be a video');
     // The same upload again (a retry): the import it already made.
     const [prev] = await this.ctx.db.select().from(clips).where(and(eq(clips.studioId, u.studioId), eq(clips.storageKey, up.storageKey)));

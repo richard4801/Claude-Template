@@ -302,6 +302,13 @@
       "when": 1794946201389,
       "tag": "0042_outfit_slot_sources",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1795865861552,
+      "tag": "0043_model_members",
+      "breakpoints": true
     }
   ]
 }

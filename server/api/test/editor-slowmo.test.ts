@@ -75,7 +75,7 @@ describe.skipIf(!hasFfmpeg)('slow motion job (fake fal)', () => {
     execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=360x640:r=30:d=4', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=4',
       '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-y', f]);
     await a.ctx.storage.put(`c/${id}.mp4`, fs.readFileSync(f), 'video/mp4');
-    await a.ctx.db.insert(takes).values({ id, studioId, userId: null, kind: 'take', jobId: null, modelId: null, index: 1, of: 1, title: 't', label: 'HD', engineLabel: 'HD', cost: 1, seed: 1,
+    await a.ctx.db.insert(takes).values({ id, studioId, userId: (member as any)?.id ?? null, /* the member's own (member privacy) */ kind: 'take', jobId: null, modelId: null, index: 1, of: 1, title: 't', label: 'HD', engineLabel: 'HD', cost: 1, seed: 1,
       status: 'final', thumb: null, prompt: 'p', mediaKey: `c/${id}.mp4`, media: { durationSec: 4, width: 360, height: 640, fps: 30, contentType: 'video/mp4' }, createdAt: Date.now() });
     return id;
   };

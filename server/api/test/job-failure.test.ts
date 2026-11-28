@@ -142,10 +142,10 @@ describe('Photos on a custom Muapi model that fails at Muapi', () => {
       noLeak(s);
 
       // The lists: the owner's GET /v1/jobs and queue_list carry `failure` on failed jobs; the member's never do.
-      const ownerList = (await owner.req('GET', '/v1/jobs')).body as any[];
+      const ownerList = (await owner.req('GET', '/v1/jobs?scope=all')).body as any[];
       const memberList = (await member!.req('GET', '/v1/jobs')).body as any[];
       expect(ownerList.filter(j => j.failure).map(j => j.failure.category).sort()).toEqual(['credit', 'server', 'validation']);
-      expect(memberList.length).toBe(ownerList.length);
+      expect(memberList.length).toBe(ownerList.filter(j => j.userId === member!.id).length); // member privacy: their own jobs
       expect(memberList.some(j => 'failure' in j)).toBe(false);
       expect(JSON.stringify(memberList)).not.toContain('providerMessage');
       const tool = APP_TOOLS.find(t => t.name === 'queue_list')!;

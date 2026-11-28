@@ -180,7 +180,8 @@ describe.skipIf(!hasFfmpeg)('Import a video from a link', () => {
     const pending = await member.req('POST', '/v1/uploads/presign', { kind: 'clip', contentType: 'video/mp4' });
     expect((await member.req('POST', '/v1/imports', { uploadId: pending.body.uploadId })).body.code).toBe('upload_missing');
     // Another member reusing an upload that is already someone's import.
-    expect((await other.req('POST', '/v1/imports', { uploadId: (await member.req('GET', '/v1/imports')).body[0].uploadId })).body.code).toBe('upload_used');
+    // Someone else's upload is not there for them (member privacy, was upload_used).
+    expect((await other.req('POST', '/v1/imports', { uploadId: (await member.req('GET', '/v1/imports')).body[0].uploadId })).body.code).toBe('not_found');
     // With no link at all it's a plain import (a file the member saved).
     const plain = await member.req('POST', '/v1/imports', { uploadId: await upload(member), name: 'Saved file' });
     expect(plain.body).toMatchObject({ name: 'Saved file', source: 'import' });

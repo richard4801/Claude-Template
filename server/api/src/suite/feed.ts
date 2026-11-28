@@ -7,6 +7,7 @@ import { z } from 'zod';
 import type { AuthUser, Ctx } from '../ctx.js';
 import { jobs, models, takes } from '../db/schema.js';
 import { badRequest } from '../errors.js';
+import { canSeeRow, isOwner, mineWhere, scopeOf } from '../auth/access.js';
 import { aspectOf, draftSummary, TOOLS, type Draft, type Tool } from './drafts.js';
 import { listQueue } from './queue.js';
 import { libraryCollectionItems, libraryCollections } from './schema.js';
@@ -28,6 +29,8 @@ const Query = z.object({
   tool: list(TOOLS), status: list(FEED_STATUSES), model: z.string().max(80).optional(),
   /** Library collections (workstream 1): only that collection's takes and photos. */
   collection: z.string().max(80).optional(),
+  /** Member privacy: "mine" (default) or "all" (the owner's "Everyone"; a member always gets their own). */
+  scope: z.enum(['mine', 'all']).optional(),
   cursor: z.string().max(200).optional(), limit: z.coerce.number().int().min(1).max(FEED_PAGE_MAX).optional(),
 });
 
@@ -61,9 +64,13 @@ export async function feed(ctx: Ctx, u: AuthUser, query: unknown) {
   const limit = q.data.limit ?? FEED_PAGE;
   const cursor = q.data.cursor ? decodeCursor(q.data.cursor) : null;
   if (collection) {
-    const [c] = await ctx.db.select({ id: libraryCollections.id }).from(libraryCollections).where(and(eq(libraryCollections.id, collection), eq(libraryCollections.studioId, u.studioId)));
-    if (!c) throw badRequest('collection: no such collection');
+    const [c] = await ctx.db.select({ id: libraryCollections.id, userId: libraryCollections.userId }).from(libraryCollections).where(and(eq(libraryCollections.id, collection), eq(libraryCollections.studioId, u.studioId)));
+    if (!c || !canSeeRow(u, c.userId)) throw badRequest('collection: no such collection');
   }
+  // Member privacy: a member's own work; the owner's own by default, everyone's with scope=all. A collection shows the
+  // owner every take in it, and a member only their own.
+  const scope = collection && isOwner(u) ? 'all' : scopeOf(u, { scope: q.data.scope });
+  const mineJobs = mineWhere(u, jobs.userId, scope), mineTakes = mineWhere(u, takes.userId, scope);
   // A collection holds finished takes and photos only.
   const wantPending = collection ? [] : PENDING.filter(s => !status || status.includes(s));
   const wantDone = !status || status.includes('done');
@@ -72,12 +79,12 @@ export async function feed(ctx: Ctx, u: AuthUser, query: unknown) {
   const [pending, done] = await Promise.all([
     wantPending.length ? ctx.db.select().from(jobs).where(and(
       eq(jobs.studioId, u.studioId), eq(jobs.kind, 'render'), isNull(jobs.hiddenAt), inArray(jobs.state, wantPending as Status[] as any),
-      model ? eq(jobs.modelId, model) : undefined, tool ? inArray(jobTool, tool) : undefined, after(jobs, cursor),
+      model ? eq(jobs.modelId, model) : undefined, tool ? inArray(jobTool, tool) : undefined, after(jobs, cursor), mineJobs,
     )).orderBy(desc(jobs.createdAt), desc(jobs.id)).limit(limit + 1) : Promise.resolve([]),
     wantDone ? ctx.db.select({ t: takes, request: jobs.request, jobDraft: jobs.draft, modelName: models.name, tool: sql<string>`${takeTool}` })
       .from(takes).leftJoin(jobs, eq(takes.jobId, jobs.id)).leftJoin(models, eq(takes.modelId, models.id)).where(and(
         eq(takes.studioId, u.studioId), inArray(takes.kind, ['take', 'shot']), or(isNull(takes.jobId), isNull(jobs.hiddenAt)),
-        model ? eq(takes.modelId, model) : undefined, tool ? inArray(takeTool, tool) : undefined, after(takes, cursor),
+        model ? eq(takes.modelId, model) : undefined, tool ? inArray(takeTool, tool) : undefined, after(takes, cursor), mineTakes,
         collection ? inArray(takes.id, ctx.db.select({ id: libraryCollectionItems.takeId }).from(libraryCollectionItems).where(eq(libraryCollectionItems.collectionId, collection))) : undefined,
       )).orderBy(desc(takes.createdAt), desc(takes.id)).limit(limit + 1) : Promise.resolve([]),
   ]);
@@ -90,7 +97,7 @@ export async function feed(ctx: Ctx, u: AuthUser, query: unknown) {
   const more = items.length > limit;
   const last = page.at(-1);
   // The Suite queue (shots saved to run later) sits above the first page.
-  const queued = !cursor && !collection && (!status || status.includes('queued')) ? (await listQueue(ctx, u))
+  const queued = !cursor && !collection && (!status || status.includes('queued')) ? (await listQueue(ctx, u, scope))
     .filter(x => (!tool || tool.includes(x.tool as Tool)) && (!model || x.modelId === model)) : undefined;
   return { ...(queued ? { queued } : {}), items: page, nextCursor: more && last ? encodeCursor(last.createdAt, last.id) : null };
 }

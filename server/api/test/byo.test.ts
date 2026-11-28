@@ -310,8 +310,9 @@ describe('Bring your own provider · API against a FAKE Replicate and fal (recor
         expect(Math.abs(rows.find(x => x.kind === 'settle')!.amountUsd)).toBeCloseTo(0.6, 6);
       }
       // Photos on a custom image model: priced per photo (cost × markup), the studio's image engine replaced for the run.
-      const { demoModel } = await import('./helpers.js');
+      const { demoModel, handOver } = await import('./helpers.js');
       const dm = await demoModel(owner);
+      await handOver(owner, dm.id, [member!]); // member privacy: the member shoots with her
       const pe = (await member!.req('POST', '/v1/suite/photos/estimate', { modelId: dm.id, prompt: 'On the pier', count: 2, engineModel: im.id })).body;
       expect(pe.perPhoto).toBeCloseTo(0.05, 6);
       expect(pe.estimate).toBeCloseTo(0.1, 6);

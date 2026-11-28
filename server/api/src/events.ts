@@ -24,6 +24,11 @@ export class EventHub {
   private clients = new Set<Client>();
   /** Where a failing per-viewer view is reported (set by the app). */
   onError: (e: unknown) => void = () => {};
+  /**
+   * Member privacy (auth/access.ts eventGate, set by the app): whether a viewer gets an event at all. Runs on every event
+   * a member would get, after its view is made; owners always pass.
+   */
+  gate: ((v: Viewer, ev: ApiEvent) => boolean | Promise<boolean>) | null = null;
 
   subscribe(studioId: string, userId: string, send: (line: string) => void, role: 'owner' | 'member' = 'member') {
     const c: Client = { studioId, userId, role, send, tail: Promise.resolve(), pending: 0 };
@@ -46,6 +51,10 @@ export class EventHub {
   /** Keeps each client's events in the order they were emitted, even when a view has to read the database. */
   private deliver(targets: Client[], ev: EventSource): Promise<void> {
     if (!targets.length || ev == null) return Promise.resolve();
+    if (typeof ev !== 'function' && this.gate) {
+      const fixed = ev;
+      return this.deliver(targets, () => fixed);
+    }
     if (typeof ev !== 'function') {
       const l = line(ev);
       for (const c of targets) {
@@ -59,7 +68,10 @@ export class EventHub {
     for (const c of targets) {
       let p = perUser.get(c.userId);
       if (!p) {
-        p = Promise.resolve().then(() => ev({ userId: c.userId, studioId: c.studioId, role: c.role })).catch(e => { this.onError(e); return null; });
+        const viewer: Viewer = { userId: c.userId, studioId: c.studioId, role: c.role };
+        p = Promise.resolve().then(() => ev(viewer))
+          .then(async v => (v && this.gate && viewer.role !== 'owner' && !(await this.gate(viewer, v)) ? null : v))
+          .catch(e => { this.onError(e); return null; });
         perUser.set(c.userId, p);
       }
       const view = p;

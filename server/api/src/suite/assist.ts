@@ -4,6 +4,7 @@
 // approved in the app, like Recreate's fill_slot). The draft is the composer's own Reuse-settings draft, shared live:
 // Claude's changes reach the app as `suiteAssist` events and the owner's own edits come back with PATCH.
 import { and, desc, eq } from 'drizzle-orm';
+import { canSeeModel, canSeeRow } from '../auth/access.js';
 import { type DraftDirected, directedOf } from './directed.js';
 import { z } from 'zod';
 import { sentOfBody, type SentInput } from '../images/sent.js';
@@ -295,8 +296,8 @@ export class SuiteAssist {
     if (!b.success) throw badRequest(b.error.issues[0]?.message ?? 'Invalid body');
     let draft: Draft = { v: 1, tool: 'shot', quality: 'draft', aspect: '9:16', duration: 5, takes: 1, sound: true } as Draft;
     if (b.data.fromJobId) {
-      const [j] = await this.ctx.db.select({ draft: jobs.draft }).from(jobs).where(and(eq(jobs.id, b.data.fromJobId), eq(jobs.studioId, u.studioId)));
-      if (!j) throw notFound('Job');
+      const [j] = await this.ctx.db.select({ draft: jobs.draft, userId: jobs.userId }).from(jobs).where(and(eq(jobs.id, b.data.fromJobId), eq(jobs.studioId, u.studioId)));
+      if (!j || !canSeeRow(u, j.userId)) throw notFound('Job');
       if (j.draft) draft = j.draft as Draft;
     } else if (b.data.draft !== undefined) draft = parseDraft(b.data.draft);
     const now = Date.now();
@@ -361,7 +362,7 @@ export class SuiteAssist {
       toks = toks.filter(x => !(x.t === 'mention' && (x.kind === 'character' || x.kind === 'outfit')));
       if (b.modelId) {
         const [m] = await this.ctx.db.select({ id: models.id, name: models.name, archivedAt: models.archivedAt }).from(models).where(and(eq(models.id, b.modelId), eq(models.studioId, u.studioId)));
-        if (!m) throw badRequest(`modelId: no model ${b.modelId} in the studio`);
+        if (!m || !(await canSeeModel(this.ctx, u, m.id))) throw badRequest(`modelId: no model ${b.modelId} in the studio`);
         if (m.archivedAt) throw new ApiError(409, 'model_archived', `${m.name} is archived`);
         toks.unshift({ t: 'mention', kind: 'character', id: m.id, label: m.name, key: ++key });
       }
@@ -403,8 +404,8 @@ export class SuiteAssist {
       if (b.clipId !== undefined) {
         if (b.clipId === null) delete d.clipId;
         else {
-          const [c] = await this.ctx.db.select({ id: clips.id }).from(clips).where(and(eq(clips.id, b.clipId), eq(clips.studioId, u.studioId)));
-          if (!c) throw badRequest(`clipId: no clip ${b.clipId} in the studio`);
+          const [c] = await this.ctx.db.select({ id: clips.id, by: clips.createdBy }).from(clips).where(and(eq(clips.id, b.clipId), eq(clips.studioId, u.studioId)));
+          if (!c || !canSeeRow(u, c.by)) throw badRequest(`clipId: no clip ${b.clipId} in the studio`);
           d.clipId = b.clipId;
         }
       }
@@ -451,7 +452,7 @@ export class SuiteAssist {
   /** A frame's studio picture: a take's frame (first, last or at seconds), an upload, or a Library / studio picture. */
   private async frameUrl(u: AuthUser, f: z.infer<typeof FrameInSchema>): Promise<string> {
     if (f.takeId) {
-      const ref = await sentImagesOf(this.ctx).takeFrame(u.studioId, f.takeId, f.at === 'first' ? 0 : f.at);
+      const ref = await sentImagesOf(this.ctx).takeFrame(u.studioId, f.takeId, f.at === 'first' ? 0 : f.at, u);
       const m = ref.url ? /\/uploads\/[a-z]+\/[A-Za-z0-9._-]+$/.exec(ref.url) : null;
       if (!m) throw badRequest('That take has no stored picture to use as a frame');
       return m[0];
@@ -508,7 +509,7 @@ export class SuiteAssist {
         image = uploadId;
       }
     }
-    const ref = await sentImagesOf(this.ctx).image(u.studioId, image!);
+    const ref = await sentImagesOf(this.ctx).image(u.studioId, image!, u);
     const m = ref.url ? /\/uploads\/[a-z]+\/[A-Za-z0-9._-]+$/.exec(ref.url) : null;
     if (!m) throw badRequest('That picture can\'t be a reference (only this studio\'s stored images)');
     return m[0];

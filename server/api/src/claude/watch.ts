@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { and, desc, eq } from 'drizzle-orm';
+import { canSeeRow } from '../auth/access.js';
 import { cameraAssets } from '../camera/schema.js';
 import sharp from 'sharp';
 import type { AuthUser, Ctx } from '../ctx.js';
@@ -45,7 +46,7 @@ export type Picked = { t: number; why: 'start' | 'end' | 'cut' | 'motion peak' |
 
 /** The stored video an id names, in the person's studio only: a take (Suite, Library, edited version), a Suite job with
  * one take, an uploaded video (chat attachment, Edit upload) or an imported clip. */
-export async function videoOf(ctx: Ctx, u: Pick<AuthUser, 'studioId'>, id: unknown): Promise<Video> {
+export async function videoOf(ctx: Ctx, u: Pick<AuthUser, 'studioId' | 'id' | 'role'>, id: unknown): Promise<Video> {
   // A stored file as the composer names it (/uploads/<key>, or the key itself): a swap source, guide or reference video.
   if (typeof id === 'string' && (id.includes('/') || /\.(mp4|mov|m4v|webm)$/i.test(id))) return videoByKey(ctx, u, id);
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(id)) throw badRequest('id: a take, job, Library item, clip, uploaded video, camera session or /uploads/… link');
@@ -58,20 +59,24 @@ export async function videoOf(ctx: Ctx, u: Pick<AuthUser, 'studioId'>, id: unkno
     if (v) return { id, kind: 'upload', key: v.storageKey, title: v.label ?? (v.kind === 'greybox' ? 'Blender guide (greybox)' : v.kind) };
     if (id.startsWith('cs_')) throw new ApiError(409, 'not_ready', `${id} has no rendered guide clip yet (render_camera_guides)`);
   }
-  const [t] = await ctx.db.select().from(takes).where(and(eq(takes.id, id), eq(takes.studioId, u.studioId)));
+  // Member privacy (auth/access.ts): someone else's take, job, upload or clip is as if it didn't exist.
+  const [t0] = await ctx.db.select().from(takes).where(and(eq(takes.id, id), eq(takes.studioId, u.studioId)));
+  const t = t0 && canSeeRow(u, t0.userId) ? t0 : undefined;
   if (t) {
     if (t.kind === 'shot') throw badRequest(`${id} is a photo, not a video: look at it in the app or with the photo tools`);
     if (!t.mediaKey) throw new ApiError(409, 'not_ready', `${id} has no video yet`);
     return { id, kind: 'take', key: t.mediaKey, title: t.title };
   }
-  const [j] = await ctx.db.select().from(jobs).where(and(eq(jobs.id, id), eq(jobs.studioId, u.studioId)));
+  const [j0] = await ctx.db.select().from(jobs).where(and(eq(jobs.id, id), eq(jobs.studioId, u.studioId)));
+  const j = j0 && canSeeRow(u, j0.userId) ? j0 : undefined;
   if (j) {
-    const made = (await ctx.db.select().from(takes).where(and(eq(takes.jobId, id), eq(takes.studioId, u.studioId)))).filter(x => x.mediaKey && x.kind !== 'shot');
+    const made = (await ctx.db.select().from(takes).where(and(eq(takes.jobId, id), eq(takes.studioId, u.studioId)))).filter(x => x.mediaKey && x.kind !== 'shot' && canSeeRow(u, x.userId));
     if (made.length === 1) return { id: made[0]!.id, kind: 'take', key: made[0]!.mediaKey!, title: made[0]!.title };
     if (!made.length) throw new ApiError(409, 'not_ready', `${id} (“${j.title}”) has no finished take yet (${j.state})`);
     throw new ApiError(400, 'choose_take', `${id} made ${made.length} takes; watch each by its id: ${made.map(x => `${x.id} (${x.label || `take ${x.index}`})`).join(', ')}`);
   }
-  const [up] = await ctx.db.select().from(uploads).where(and(eq(uploads.id, id), eq(uploads.studioId, u.studioId)));
+  const [up0] = await ctx.db.select().from(uploads).where(and(eq(uploads.id, id), eq(uploads.studioId, u.studioId)));
+  const up = up0 && canSeeRow(u, up0.createdBy) ? up0 : undefined;
   if (up) {
     if (!/^video\//i.test(up.contentType)) throw badRequest(`${id} is not a video (${up.contentType})`);
     // Edit's uploads are never confirmed by the apps: a pending row whose file is stored is ready (and recorded so).
@@ -79,12 +84,12 @@ export async function videoOf(ctx: Ctx, u: Pick<AuthUser, 'studioId'>, id: unkno
     return { id, kind: 'upload', key: up.storageKey };
   }
   const [c] = await ctx.db.select().from(clips).where(and(eq(clips.id, id), eq(clips.studioId, u.studioId)));
-  if (c?.storageKey) return { id, kind: 'clip', key: c.storageKey, title: c.name };
+  if (c?.storageKey && canSeeRow(u, c.createdBy)) return { id, kind: 'clip', key: c.storageKey, title: c.name };
   throw notFound('Video');
 }
 
 /** A video named by its stored key or /uploads/ link, in the person's studio (an upload, clip, take or camera asset). */
-async function videoByKey(ctx: Ctx, u: Pick<AuthUser, 'studioId'>, raw: string): Promise<Video> {
+async function videoByKey(ctx: Ctx, u: Pick<AuthUser, 'studioId' | 'id' | 'role'>, raw: string): Promise<Video> {
   const key = (/\/uploads\/([A-Za-z0-9][A-Za-z0-9._/-]*)/.exec(raw)?.[1] ?? raw).replace(/^\/+/, '');
   if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,299}$/.test(key) || key.includes('..')) throw badRequest('id: a studio video link (/uploads/…)');
   const [up] = await ctx.db.select().from(uploads).where(and(eq(uploads.storageKey, key), eq(uploads.studioId, u.studioId)));
@@ -94,9 +99,9 @@ async function videoByKey(ctx: Ctx, u: Pick<AuthUser, 'studioId'>, raw: string):
     return { id: up.id, kind: 'upload', key };
   }
   const [c] = await ctx.db.select().from(clips).where(and(eq(clips.storageKey, key), eq(clips.studioId, u.studioId)));
-  if (c) return { id: c.id, kind: 'clip', key, title: c.name };
+  if (c && canSeeRow(u, c.createdBy)) return { id: c.id, kind: 'clip', key, title: c.name };
   const [t] = await ctx.db.select().from(takes).where(and(eq(takes.mediaKey, key), eq(takes.studioId, u.studioId)));
-  if (t && t.kind !== 'shot') return { id: t.id, kind: 'take', key, title: t.title };
+  if (t && t.kind !== 'shot' && canSeeRow(u, t.userId)) return { id: t.id, kind: 'take', key, title: t.title };
   const [ca] = await ctx.db.select().from(cameraAssets).where(and(eq(cameraAssets.storageKey, key), eq(cameraAssets.studioId, u.studioId)));
   if (ca && /^video\//i.test(ca.contentType)) return { id: ca.id, kind: 'upload', key, title: ca.label ?? ca.kind };
   throw notFound('Video');
@@ -369,7 +374,7 @@ async function ready(ctx: Ctx) {
 }
 
 /** The flip book of a whole video: facts, the picked moments, the sound, and the contact sheets. Cached per video. */
-export async function watchVideo(ctx: Ctx, u: Pick<AuthUser, 'studioId'>, id: unknown): Promise<Overview> {
+export async function watchVideo(ctx: Ctx, u: Pick<AuthUser, 'studioId' | 'id' | 'role'>, id: unknown): Promise<Overview> {
   const v = await videoOf(ctx, u, id);
   const ck = `${u.studioId}|${v.key}`;
   const hit = cache.get(ck);
@@ -420,7 +425,7 @@ export async function watchVideo(ctx: Ctx, u: Pick<AuthUser, 'studioId'>, id: un
 }
 
 /** Every frame of a short window (or an even run of at most `count`), larger; one frame at `fromSec` when to = from. */
-export async function watchCloser(ctx: Ctx, u: Pick<AuthUser, 'studioId'>, id: unknown, fromSec: unknown, toSec: unknown, count?: unknown): Promise<Overview> {
+export async function watchCloser(ctx: Ctx, u: Pick<AuthUser, 'studioId' | 'id' | 'role'>, id: unknown, fromSec: unknown, toSec: unknown, count?: unknown): Promise<Overview> {
   const v = await videoOf(ctx, u, id);
   const from = Number(fromSec), to = toSec === undefined ? from : Number(toSec);
   if (!Number.isFinite(from) || from < 0 || !Number.isFinite(to) || to < from) throw badRequest('fromSec/toSec: seconds from the start, toSec ≥ fromSec');
@@ -497,11 +502,11 @@ export function missingWhy(id: string, what = 'Photo'): string {
 const toJpeg = (b: Buffer) => sharp(b).rotate().resize(1024, 1024, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer();
 
 /** An uploaded image or a /uploads/ link of the studio, as a JPEG ≤ 1024 px. */
-async function otherPhoto(ctx: Ctx, u: Pick<AuthUser, 'studioId'>, id: string): Promise<Buffer> {
+async function otherPhoto(ctx: Ctx, u: Pick<AuthUser, 'studioId' | 'id' | 'role'>, id: string): Promise<Buffer> {
   const key = /\/uploads\/([A-Za-z0-9][A-Za-z0-9._/-]*)/.exec(id)?.[1];
   const [up] = key
     ? await ctx.db.select().from(uploads).where(and(eq(uploads.storageKey, key), eq(uploads.studioId, u.studioId)))
-    : await ctx.db.select().from(uploads).where(and(eq(uploads.id, id), eq(uploads.studioId, u.studioId)));
+    : (await ctx.db.select().from(uploads).where(and(eq(uploads.id, id), eq(uploads.studioId, u.studioId)))).filter(r => canSeeRow(u, r.createdBy));
   if (!up) throw new ApiError(404, 'not_found', missingWhy(id));
   if (!/^image\//i.test(up.contentType)) throw badRequest(`${id} is not a picture (${up.contentType})${/^video\//i.test(up.contentType) ? ': watch it instead' : ''}`);
   const obj = await ctx.storage.get(up.storageKey);
@@ -526,7 +531,7 @@ async function storedBytes(ctx: Ctx, key: string | null): Promise<Buffer | null>
  * read. A photo take (kind "shot", s_…) shows its still; a video take shows its poster, marked as a video (watch it to
  * see it move), ci_1730e4814e8f.
  */
-export async function seePhotos(ctx: Ctx, u: Pick<AuthUser, 'studioId'>, ids: unknown) {
+export async function seePhotos(ctx: Ctx, u: Pick<AuthUser, 'studioId' | 'id' | 'role'>, ids: unknown) {
   if (!Array.isArray(ids) || !ids.length || ids.length > PHOTOS_MAX || !ids.every(x => typeof x === 'string' && (/^[A-Za-z0-9_-]{1,80}$/.test(x) || /\/uploads\/[A-Za-z0-9][A-Za-z0-9._/-]{0,299}$/.test(x)))) {
     throw badRequest(`ids: 1 to ${PHOTOS_MAX} take ids, image upload ids or /uploads/ links`);
   }
@@ -534,7 +539,8 @@ export async function seePhotos(ctx: Ctx, u: Pick<AuthUser, 'studioId'>, ids: un
   const blocks: Block[] = [];
   const seen: { id: string; title?: string; video?: true }[] = [];
   for (const id of ids as string[]) {
-    const [t] = await ctx.db.select().from(takes).where(and(eq(takes.id, id), eq(takes.studioId, u.studioId)));
+    const [t0] = await ctx.db.select().from(takes).where(and(eq(takes.id, id), eq(takes.studioId, u.studioId)));
+    const t = t0 && canSeeRow(u, t0.userId) ? t0 : undefined; // member privacy: someone else's take is not found
     if (!t) {
       // Not a take: an uploaded image (a chat attachment, a reference) or a studio picture link.
       const up = await otherPhoto(ctx, u, id);

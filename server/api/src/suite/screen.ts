@@ -10,6 +10,7 @@
 // resolveAssist: every Suite tool reaches the draft on screen whatever id it is given (sa_ shared draft, sd_ camera
 // Shot draft, cs_ camera session) or, with none, the chat's page (else the person's latest chat).
 import { and, desc, eq, sql } from 'drizzle-orm';
+import { canSeeModel } from '../auth/access.js';
 import { z } from 'zod';
 import type { AuthUser, Ctx } from '../ctx.js';
 import { ApiError, notFound } from '../errors.js';
@@ -183,7 +184,7 @@ async function assistOfCamera(ctx: Ctx, u: AuthUser, s: typeof cameraSessions.$i
   const tokens: unknown[] = [];
   if (modelId) {
     const [m] = await ctx.db.select({ id: models.id, name: models.name }).from(models).where(and(eq(models.id, modelId), eq(models.studioId, u.studioId)));
-    if (m) tokens.push({ t: 'mention', kind: 'character', id: m.id, label: m.name, key: 1 });
+    if (m && (await canSeeModel(ctx, u, m.id))) tokens.push({ t: 'mention', kind: 'character', id: m.id, label: m.name, key: 1 });
   }
   if (prompt.trim()) tokens.push({ t: 'text', text: `${tokens.length ? ' ' : ''}${prompt.trim().slice(0, 2000)}` });
   const camera = req.camera as { mode?: string; guide?: unknown } | undefined;

@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { and, eq } from 'drizzle-orm';
+import { canSeeRow } from '../auth/access.js';
 import sharp from 'sharp';
 import type { AuthUser, Ctx } from '../ctx.js';
 import { uploads } from '../db/schema.js';
@@ -153,7 +154,7 @@ const remember = (k: string, v: Heard) => { cache.set(k, v); while (cache.size >
 /** The stored file whose sound an id names (as watch takes ids), or an audio upload (music, voice-over). */
 export async function soundFileOf(ctx: Ctx, u: AuthUser, args: Record<string, unknown>): Promise<{ key: string; id: string }> {
   const target = await watchTarget({ ctx, user: u }, args);
-  const [au] = typeof target === 'string' ? await ctx.db.select().from(uploads).where(and(eq(uploads.id, target), eq(uploads.studioId, u.studioId))) : [];
+  const [au] = typeof target === 'string' ? (await ctx.db.select().from(uploads).where(and(eq(uploads.id, target), eq(uploads.studioId, u.studioId)))).filter(r => canSeeRow(u, r.createdBy)) : [];
   if (au && /^audio\//i.test(au.contentType)) {
     if (!(await readyIfStored(ctx, au))) throw new ApiError(409, 'not_ready', `${au.id}: the upload hasn't arrived on the server yet`);
     return { key: au.storageKey, id: au.id };

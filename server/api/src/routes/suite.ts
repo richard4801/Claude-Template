@@ -1,4 +1,5 @@
 // AI suite routes (workstream 1, plans/api.md "AI suite"). Members never see providers or models; owners do.
+import { scopeOf } from '../auth/access.js';
 import type { FastifyInstance } from 'fastify';
 import type { Ctx } from '../ctx.js';
 import { ApiError } from '../errors.js';
@@ -50,7 +51,7 @@ export async function registerSuiteRoutes(app: FastifyInstance, ctx: Ctx) {
   app.get('/v1/suite/feed', async req => feed(ctx, req.user, req.query));
   // The Suite queue (ai-suite-design.md "Refinements" 1): saved shots, run on demand through the normal path.
   const qid = (req: { params: unknown }) => (req.params as { id: string }).id;
-  app.get('/v1/suite/queue', async req => listQueue(ctx, req.user));
+  app.get('/v1/suite/queue', async req => listQueue(ctx, req.user, scopeOf(req.user, req.query))); // member privacy: ?scope=mine|all (owner)
   app.post('/v1/suite/queue', async (req, reply) => {
     try { return await queueShot(ctx, req.user, req.body); }
     catch (e) { return nothingFits(e, req.user.role === 'owner', reply); }

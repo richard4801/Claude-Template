@@ -10,16 +10,18 @@ describe('AI suite · locations', () => {
   });
   afterAll(async () => { await a?.close(); });
 
-  it('members add locations; the list is the studio’s, newest first', async () => {
+  it('members add locations; the owner lists the studio’s, newest first; a member only their own (member privacy)', async () => {
     const r1 = await member.req('POST', '/v1/suite/locations', { name: '  Corner café ', image: { url: 'https://example.com/cafe.jpg' } });
     expect(r1.status).toBe(200);
     expect(r1.body).toMatchObject({ name: 'Corner café', image: { url: 'https://example.com/cafe.jpg' } });
     expect(r1.body.id).toMatch(/^loc_/);
     await new Promise(r => setTimeout(r, 2));
     const r2 = await owner.req('POST', '/v1/suite/locations', { name: 'Rooftop', image: { asset: 'g_front' } });
-    const list = (await other.req('GET', '/v1/suite/locations')).body;
+    const list = (await owner.req('GET', '/v1/suite/locations')).body;
     expect(list.map((l: any) => l.name)).toEqual(['Rooftop', 'Corner café']);
     expect(list[0].id).toBe(r2.body.id);
+    expect((await member.req('GET', '/v1/suite/locations')).body.map((l: any) => l.name)).toEqual(['Corner café']);
+    expect((await other.req('GET', '/v1/suite/locations')).body).toEqual([]);
   });
 
   it('refuses a bad name or image', async () => {
@@ -30,7 +32,7 @@ describe('AI suite · locations', () => {
 
   it('only the person who added it or the owner deletes it', async () => {
     const mine = (await member.req('POST', '/v1/suite/locations', { name: 'Gym', image: { asset: 'g_tq' } })).body;
-    expect((await other.req('DELETE', `/v1/suite/locations/${mine.id}`)).status).toBe(403);
+    expect((await other.req('DELETE', `/v1/suite/locations/${mine.id}`)).status).toBe(404); // someone else's: not there for them
     expect((await member.req('DELETE', `/v1/suite/locations/${mine.id}`)).status).toBe(200);
     const again = (await member.req('POST', '/v1/suite/locations', { name: 'Gym', image: { asset: 'g_tq' } })).body;
     expect((await owner.req('DELETE', `/v1/suite/locations/${again.id}`)).status).toBe(200);

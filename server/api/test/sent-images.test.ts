@@ -41,7 +41,7 @@ describe('images sent (routes, fake engines)', () => {
     studioId = u!.studioId!;
     ownerUser = { id: u!.id, studioId, email: u!.email, role: 'owner', studioName: 'Test Studio', sessionId: null } as AuthUser;
     const jpg = await sharp({ create: { width: 64, height: 64, channels: 3, background: '#c08' } }).jpeg().toBuffer();
-    await putObject(a.ctx, { key: 'u/sent-test.jpg', body: jpg, studioId, kind: 'image', contentType: 'image/jpeg' });
+    await putObject(a.ctx, { key: 'u/sent-test.jpg', body: jpg, studioId, kind: 'image', contentType: 'image/jpeg', userId: member.id }); // the member's own upload (member privacy)
     await putObject(a.ctx, { key: 'u/other-studio.jpg', body: jpg, studioId: 'st_other', kind: 'image', contentType: 'image/jpeg' });
     uploadId = (await a.ctx.db.select().from(uploads).where(eq(uploads.storageKey, 'u/sent-test.jpg')))[0]!.id;
   });

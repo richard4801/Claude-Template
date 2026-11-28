@@ -8,6 +8,7 @@ import type { AuthUser, Ctx } from '../ctx.js';
 import { takes } from '../db/schema.js';
 import { ApiError, badRequest, notFound } from '../errors.js';
 import { uid } from '../lib/util.js';
+import { canSeeRow, isOwner, scoped, visibleTake, visibleTakeIds } from '../auth/access.js';
 import { libraryCollectionItems as items, libraryCollections as cols } from './schema.js';
 
 export const COLLECTION_LIMITS = { maxPerStudio: 200, maxItems: 2000, maxPerCall: 200, nameMax: 60 } as const;
@@ -25,10 +26,12 @@ async function view(ctx: Ctx, u: AuthUser, rows: Row[]) {
   if (!rows.length) return [];
   const ids = rows.map(r => r.id);
   // Counts and the newest item's thumb, from the takes that still exist.
+  // Member privacy: a member counts only their own takes in it.
+  const mine = isOwner(u) ? undefined : eq(takes.userId, u.id);
   const stats = await ctx.db.select({ id: items.collectionId, n: sql<number>`count(*)::int` })
-    .from(items).innerJoin(takes, eq(items.takeId, takes.id)).where(inArray(items.collectionId, ids)).groupBy(items.collectionId);
+    .from(items).innerJoin(takes, eq(items.takeId, takes.id)).where(and(inArray(items.collectionId, ids), mine)).groupBy(items.collectionId);
   const latest = await ctx.db.select({ id: items.collectionId, thumb: takes.thumb, at: items.addedAt })
-    .from(items).innerJoin(takes, eq(items.takeId, takes.id)).where(inArray(items.collectionId, ids)).orderBy(desc(items.addedAt));
+    .from(items).innerJoin(takes, eq(items.takeId, takes.id)).where(and(inArray(items.collectionId, ids), mine)).orderBy(desc(items.addedAt));
   return rows.map(r => ({
     id: r.id, name: r.name, userId: r.userId, mine: r.userId === u.id, canEdit: r.userId === u.id || u.role === 'owner',
     count: stats.find(s => s.id === r.id)?.n ?? 0, cover: latest.find(l => l.id === r.id)?.thumb ?? null,
@@ -39,26 +42,27 @@ const emit = (ctx: Ctx, studioId: string, e: Record<string, unknown>) => ctx.hub
 
 async function row(ctx: Ctx, u: AuthUser, id: string, edit = false) {
   const [r] = await ctx.db.select().from(cols).where(and(eq(cols.id, id), eq(cols.studioId, u.studioId)));
-  if (!r) throw notFound('Collection');
+  if (!r || !canSeeRow(u, r.userId)) throw notFound('Collection'); // member privacy: only their own collections
   if (edit && r.userId !== u.id && u.role !== 'owner') throw new ApiError(403, 'not_yours', 'Only the one who made this collection, or the owner, can change it');
   return r;
 }
 /** The studio's takes and photos among `ids`; any other id is refused. */
 async function studioTakes(ctx: Ctx, u: AuthUser, ids: string[]) {
   const uniq = [...new Set(ids)];
-  const found = await ctx.db.select({ id: takes.id }).from(takes).where(and(eq(takes.studioId, u.studioId), inArray(takes.id, uniq)));
-  const missing = uniq.filter(x => !found.some(f => f.id === x));
+  const found = await visibleTakeIds(ctx, u, uniq); // member privacy: only takes this person sees
+  const missing = uniq.filter(x => !found.has(x));
   if (missing.length) throw badRequest(`takeIds: no take or photo ${missing.slice(0, 3).join(', ')}`);
   return uniq;
 }
 
 export async function listCollections(ctx: Ctx, u: AuthUser) {
-  return view(ctx, u, await ctx.db.select().from(cols).where(eq(cols.studioId, u.studioId)).orderBy(desc(cols.updatedAt)));
+  // Member privacy: a member lists their own collections; the owner every one (`mine` marks theirs).
+  return view(ctx, u, await ctx.db.select().from(cols).where(and(eq(cols.studioId, u.studioId), isOwner(u) ? undefined : eq(cols.userId, u.id))).orderBy(desc(cols.updatedAt)));
 }
 export async function getCollection(ctx: Ctx, u: AuthUser, id: string) {
   const r = await row(ctx, u, id);
   const its = await ctx.db.select({ takeId: items.takeId }).from(items).innerJoin(takes, eq(items.takeId, takes.id))
-    .where(eq(items.collectionId, id)).orderBy(desc(items.addedAt));
+    .where(and(eq(items.collectionId, id), isOwner(u) ? undefined : eq(takes.userId, u.id))).orderBy(desc(items.addedAt));
   return { ...(await view(ctx, u, [r]))[0]!, takeIds: its.map(x => x.takeId) };
 }
 export async function createCollection(ctx: Ctx, u: AuthUser, body: unknown) {
@@ -83,10 +87,10 @@ export async function renameCollection(ctx: Ctx, u: AuthUser, id: string, body: 
 }
 /** Deletes the collection; its takes and photos stay in the library. */
 export async function deleteCollection(ctx: Ctx, u: AuthUser, id: string) {
-  await row(ctx, u, id, true);
+  const r = await row(ctx, u, id, true);
   await ctx.db.delete(items).where(eq(items.collectionId, id));
   await ctx.db.delete(cols).where(eq(cols.id, id));
-  emit(ctx, u.studioId, { deleted: id });
+  ctx.hub.emit(u.studioId, v => (v.role === 'owner' || v.userId === r.userId ? scoped({ type: 'collection', deleted: id }) : null));
 }
 export async function addToCollection(ctx: Ctx, u: AuthUser, id: string, body: unknown) {
   const b = parse(z.object({ takeIds: Ids }).strict(), body);
@@ -112,7 +116,8 @@ export async function removeFromCollection(ctx: Ctx, u: AuthUser, id: string, bo
 }
 /** The collections a take or photo is in (for its detail sheet). */
 export async function collectionsOf(ctx: Ctx, u: AuthUser, takeId: string) {
+  await visibleTake(ctx, u, takeId); // someone else's take: 404
   const rows = await ctx.db.select({ c: cols }).from(items).innerJoin(cols, eq(items.collectionId, cols.id))
-    .where(and(eq(items.takeId, takeId), eq(cols.studioId, u.studioId)));
+    .where(and(eq(items.takeId, takeId), eq(cols.studioId, u.studioId), isOwner(u) ? undefined : eq(cols.userId, u.id)));
   return view(ctx, u, rows.map(r => r.c));
 }

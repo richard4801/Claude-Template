@@ -9,6 +9,7 @@
 //   hold in full on failure. Fixed-price work (shoots, outfit sets, sheet fills, LoRA sets) is charged at once.
 // - Caps: per job, per user per day (owner-configurable per user), and per studio per day.
 // All money operations for a studio run one at a time (single API instance), so two jobs can't overspend a wallet.
+import { assignmentsByUser } from '../auth/access.js';
 import { and, eq, gte, inArray, sql } from 'drizzle-orm';
 import type { Ctx, AuthUser } from '../ctx.js';
 import { desc } from 'drizzle-orm';
@@ -410,6 +411,8 @@ export class Money {
       id: u.id, email: u.email, role: u.role, tokens: w.tokens, usd: this.toUsd(w.tokens), heldTokens: w.held,
       todayUsd: await this.spend(studioId, dayStart(), u.id), monthUsd: await this.spend(studioId, monthStart(), u.id),
       lastActiveAt: u.lastActiveAt, disabled: !!u.disabledAt, capPerJob: caps.perJob, capPerDay: caps.perUserDay, createdAt: u.createdAt,
+      // Member privacy (owner 2026-11-28): the models handed to this member (shared use), [{id, name}]; owners see everything.
+      assignedModels: u.role === 'member' ? (await assignmentsByUser(this.ctx, studioId)).get(u.id) ?? [] : undefined,
     });
   }
 

@@ -79,14 +79,15 @@ describe('live events: owner + member in one studio', () => {
     }
     // The template's use count follows on both.
     await until(() => mEs.events.find(e => e.type === 'template' && e.template?.id === tpl.id && e.template.uses === 1));
-    // A plain shoot too.
+    // A plain shoot too: the owner's devices hear it; a member never hears about someone else's take (member privacy).
     const plain = (await owner.req('POST', '/v1/shoots', { modelId, count: 1 })).body;
-    await until(() => mEs.events.find(e => e.type === 'take' && e.take?.id === plain[0].id));
+    await until(() => oEs.events.find(e => e.type === 'take' && e.take?.id === plain[0].id));
 
     expect((await owner.req('PATCH', `/v1/takes/${shots[0].id}`, { status: 'final' })).status).toBe(200);
     await until(() => mEs.events.find(e => e.type === 'take' && e.take?.id === shots[0].id && e.take.status === 'final'));
     expect((await member.req('DELETE', `/v1/takes/${shots[1].id}`)).status).toBe(204);
     await until(() => oEs.events.find(e => e.type === 'take' && e.op === 'delete' && e.id === shots[1].id));
+    expect(mEs.events.some(e => JSON.stringify(e).includes(plain[0].id))).toBe(false);
     // The shoot's money moved: the member's wallet and the owner's studio card.
     await until(() => mEs.events.find(e => e.type === 'wallet' && e.wallet.tokens < 1000));
     await until(() => oEs.events.find(e => e.type === 'member' && e.member.id === member.id && e.member.tokens < 1000));

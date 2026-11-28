@@ -4,6 +4,7 @@
 // GPU queue (state "running", gpuState "pending") → a GPU slot claims it (fair round-robin between users) →
 // progress → done (takes created, hold settled to the actual cost) or failed (hold released in full).
 // `queue: true` parks a job as "queued" (nothing held) until POST /v1/queue/run.
+import { canSeeModel, canSeeRow, mineWhere, type Scope } from '../auth/access.js';
 import { suiteSourceTooLong } from '../imports/limits.js';
 import { and, desc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -152,16 +153,21 @@ export class JobService {
       ...(j.state === 'failed' ? { error: j.error ?? 'It didn’t finish' } : {}), ...(j.modelId ? { modelId: j.modelId } : {}) });
   }
 
-  async list(studioId: string, viewer?: Pick<AuthUser, 'role'> | null) {
+  /**
+   * The Queue. Member privacy (auth/access.ts): a member gets their own jobs; an owner their own (`scope` "mine", the
+   * default) or everyone's ("all"). Without a viewer (internal callers): the whole studio.
+   */
+  async list(studioId: string, viewer?: Pick<AuthUser, 'role'> & { id?: string } | null, scope: Scope = 'mine') {
     // view() never shows outputs or the run state in stats: they stay in the database.
+    const mine = viewer?.id ? mineWhere({ id: viewer.id, studioId, role: viewer.role }, jobs.userId, scope) : undefined;
     const rows = await this.ctx.db.select(jobViewCols).from(jobs)
-      .where(and(eq(jobs.studioId, studioId), eq(jobs.kind, 'render'), isNull(jobs.hiddenAt))).orderBy(desc(jobs.createdAt));
+      .where(and(eq(jobs.studioId, studioId), eq(jobs.kind, 'render'), isNull(jobs.hiddenAt), ...(mine ? [mine] : []))).orderBy(desc(jobs.createdAt));
     return rows.map(r => this.view(r, viewer));
   }
   /** One job of the caller's studio, as GET /v1/jobs/:id shows it (the owner also gets `failure`). */
   async viewOne(user: AuthUser, id: string) {
     const [r] = await this.ctx.db.select(jobViewCols).from(jobs).where(and(eq(jobs.id, id), eq(jobs.studioId, user.studioId), eq(jobs.kind, 'render')));
-    if (!r || r.hiddenAt) throw notFound('Job');
+    if (!r || r.hiddenAt || !canSeeRow(user, r.userId)) throw notFound('Job');
     return this.view(r, user);
   }
   async get(id: string) { return (await this.ctx.db.select().from(jobs).where(eq(jobs.id, id)))[0] ?? null; }
@@ -179,6 +185,7 @@ export class JobService {
     await applySwapEngine(modelChoice(this.ctx), user, r as Record<string, any>, requested as string | undefined, opts.swapChoice);
     const [archived] = await this.ctx.db.select({ at: models.archivedAt }).from(models).where(and(eq(models.id, r.modelId), eq(models.studioId, user.studioId)));
     if (archived?.at) throw new ApiError(409, 'model_archived', 'This model is archived · restore her in Settings → Archived models');
+    if (archived && !(await canSeeModel(this.ctx, user, r.modelId))) throw notFound('Model'); // member privacy: before anything else
     r.takes = Math.min(P.TAKES_MAX, Math.max(1, r.takes));
     const replicate = r.engine === 'replicate';
     if (!replicate && this.ctx.gpu.mode === 'off') throw gpuOffError(); // plans/gpu-off.md: before any hold
@@ -198,6 +205,7 @@ export class JobService {
       } else (r as P.RenderReq).pricePerSec = this.qualityPrice(r.quality);
     } else delete r.quality;
     const [clip] = r.clipId ? await this.ctx.db.select().from(clips).where(and(eq(clips.id, r.clipId), eq(clips.studioId, user.studioId))) : [];
+    if (clip && !canSeeRow(user, clip.createdBy)) throw notFound('Clip'); // member privacy: someone else's clip doesn't exist
     // Clip checks are advice only (owner decision): a clip that fails them can still be rendered; the apps show a
     // disclaimer. Over 15 s, only the first 15 s are used (the engines' limit).
     if (r.background === 'describe' && !r.direction?.trim()) throw badRequest('Background “Describe it”: describe the new place in the direction');
@@ -210,9 +218,10 @@ export class JobService {
     if (long) throw long;
     if (r.clipSeconds == null && clip) r.clipSeconds = clip.durationSec;
     const [m] = await this.ctx.db.select().from(models).where(and(eq(models.id, r.modelId), eq(models.studioId, user.studioId)));
-    if (!m) throw notFound('Model');
+    if (!m || !(await canSeeModel(this.ctx, user, m.id))) throw notFound('Model'); // member privacy: a model not handed to them
     if (m.archivedAt) throw new ApiError(409, 'model_archived', 'This model is archived · restore her in Settings → Archived models');
     const [o] = r.outfitId ? await this.ctx.db.select().from(outfits).where(and(eq(outfits.id, r.outfitId), eq(outfits.studioId, user.studioId))) : [];
+    if (o && !(await canSeeModel(this.ctx, user, o.modelId))) throw notFound('Outfit');
     const cost = P.totalCost(r);
     const [l] = await this.ctx.db.select().from(loras).where(eq(loras.modelId, m.id));
     const lora = l && l.version > 0 && l.use ? loraToken(m.name, l.version) : null;
@@ -272,8 +281,9 @@ export class JobService {
     let m = mo?.m, o = mo?.o;
     if (!m) {
       [m] = await this.ctx.db.select().from(models).where(and(eq(models.id, String(r.modelId)), eq(models.studioId, user.studioId)));
-      if (!m) throw notFound('Model');
+      if (!m || !(await canSeeModel(this.ctx, user, m.id))) throw notFound('Model');
       [o] = r.outfitId ? await this.ctx.db.select().from(outfits).where(and(eq(outfits.id, String(r.outfitId)), eq(outfits.studioId, user.studioId))) : [];
+      if (o && !(await canSeeModel(this.ctx, user, o.modelId))) throw notFound('Outfit');
     }
     const auto = replicate ? replicateReferencesFor(m, o) : referencesFor(m, o);
     const max = replicate ? 9 : r.background === 'photo' && r.backgroundImage ? 5 : 6;
@@ -338,10 +348,11 @@ export class JobService {
 
   async remove(user: AuthUser, id: string) {
     const j = await this.get(id);
-    if (!j || j.studioId !== user.studioId || j.hiddenAt) throw notFound('Job');
+    if (!j || j.studioId !== user.studioId || j.hiddenAt || !canSeeRow(user, j.userId)) throw notFound('Job');
     ownerOrCreator(user, j.userId, 'job');
     await this.ctx.db.update(jobs).set({ hiddenAt: Date.now() }).where(eq(jobs.id, id));
     if (j.state === 'running') await this.cancel(j, 'Removed');
+    return j.userId;
   }
 
   /**

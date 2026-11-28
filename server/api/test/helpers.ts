@@ -64,11 +64,20 @@ export async function people(a: App, members = 1, opts: { topUp?: number } = {})
   return { owner, members: ms };
 }
 
-/** A model with a full character sheet (bundled stills) and an outfit. */
-export async function demoModel(c: Client) {
+/**
+ * A model with a full character sheet (bundled stills) and an outfit. Made by an owner, it is handed to every member of
+ * the studio (member privacy, owner 2026-11-28: tests written before it had members work with the owner's model);
+ * `share: false` keeps it the owner's alone.
+ */
+export async function demoModel(c: Client, o: { share?: boolean } = {}) {
   const m = (await c.req('POST', '/v1/models', { name: 'Demo model', age: 24, niche: 'Fashion' })).body;
   for (const [k, a] of Object.entries({ face: 'face', profile: 'profile', front: 'g_front', tq: 'g_tq', side: 'g_side', back: 'g_back', faceTq: 'c_face' }))
     await c.req('PUT', `/v1/models/${m.id}/slots/${k}`, { image: { asset: a }, source: 'upload' });
+  if (c.role === 'owner' && o.share !== false) {
+    const ms = (await c.req('GET', '/v1/members')).body as { id: string; role: string }[];
+    const ids = Array.isArray(ms) ? ms.filter(x => x.role === 'member').map(x => x.id) : [];
+    if (ids.length) await c.req('PUT', `/v1/models/${m.id}/members`, { userIds: ids });
+  }
   return m as { id: string };
 }
 
@@ -118,4 +127,13 @@ export { sql };
 export async function topUp(a: App, studioId: string, usd: number) {
   const [o] = await a.ctx.db.execute(sql`select id from users where studio_id = ${studioId} and role = 'owner' limit 1`).then((r: any) => r.rows ?? r);
   await a.ctx.money.recordTopUp({ id: o.id, studioId, role: 'owner' }, { amountUsd: usd, note: 'test' });
+}
+
+/**
+ * Member privacy (owner 2026-11-28): a member sees only their own work and the models the owner hands them. Tests where
+ * a member works with the owner's model hand it over first, as the owner does in Members.
+ */
+export async function handOver(owner: Client, modelId: string, members: Client[]) {
+  const r = await owner.req('PUT', `/v1/models/${modelId}/members`, { userIds: members.map(m => m.id) });
+  if (r.status !== 200) throw new Error(`hand over failed ${JSON.stringify(r.body)}`);
 }

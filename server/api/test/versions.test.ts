@@ -12,10 +12,10 @@ import { makeApp, people, sse, until, type Client } from './helpers.js';
 type A = Awaited<ReturnType<typeof makeApp>>;
 const studioOf = async (a: A) => ((await a.ctx.db.execute(sql`select studio_id from users limit 1`)) as any).rows?.[0]?.studio_id as string;
 
-async function videoTake(a: A, studioId: string, o: { id?: string; kind?: 'take' | 'shot'; durationSec?: number } = {}) {
+async function videoTake(a: A, studioId: string, o: { id?: string; kind?: 'take' | 'shot'; durationSec?: number; userId?: string } = {}) {
   const id = o.id ?? `take_src${Math.random().toString(16).slice(2, 8)}`;
   await a.ctx.storage.put(`c/${id}.mp4`, Buffer.from('source video'), 'video/mp4');
-  await a.ctx.db.insert(takes).values({ id, studioId, userId: null, kind: o.kind ?? 'take', jobId: null, modelId: null, index: 1, of: 1, title: 'Beach walk',
+  await a.ctx.db.insert(takes).values({ id, studioId, userId: o.userId ?? null, kind: o.kind ?? 'take', jobId: null, modelId: null, index: 1, of: 1, title: 'Beach walk',
     label: 'HD', engineLabel: 'HD · 2K', cost: 1.2, seed: 7, status: 'final', thumb: { url: '/uploads/g/src.jpg' }, prompt: 'p', mediaKey: `c/${id}.mp4`,
     media: { durationSec: o.durationSec ?? 10, width: 1440, height: 2560, fps: 30 }, createdAt: Date.now() - 1000 });
   return id;
@@ -55,7 +55,7 @@ describe('POST/GET /v1/takes/{id}/versions', () => {
     a = await makeApp();
     ({ owner, members: [member] } = await people(a, 1) as any);
     studioId = await studioOf(a);
-    src = await videoTake(a, studioId);
+    src = await videoTake(a, studioId, { userId: member.id }); // the member's own (member privacy)
   });
   afterAll(async () => { await a.close(); });
 
@@ -81,7 +81,7 @@ describe('POST/GET /v1/takes/{id}/versions', () => {
     // Listed under its source, and in the gallery; the source is unchanged.
     const vs = (await owner.req('GET', `/v1/takes/${src}/versions`)).body;
     expect(vs.map((t: any) => t.id)).toEqual([r.body.id]);
-    const all = (await owner.req('GET', '/v1/takes')).body;
+    const all = (await owner.req('GET', '/v1/takes?scope=all')).body;
     expect(all.find((t: any) => t.id === r.body.id)).toMatchObject({ kind: 'edit', parentTakeId: src });
     expect(all.find((t: any) => t.id === src)).toMatchObject({ kind: 'take', status: 'final', durationSec: 10 });
     expect(all.find((t: any) => t.id === src).parentTakeId).toBeUndefined();
@@ -161,7 +161,7 @@ describe('POST/GET /v1/takes/{id}/versions', () => {
     const s2 = await videoTake(a, studioId);
     const v1 = (await owner.req('POST', `/v1/takes/${s2}/versions`, { uploadId: await upload(a, owner, 'clip', Buffer.from('a')), edits: edits(s2), durationSec: 5, width: 1440, height: 2560 })).body;
     expect((await owner.req('DELETE', `/v1/takes/${s2}`)).status).toBe(204);
-    expect((await owner.req('GET', '/v1/takes')).body.find((t: any) => t.id === v1.id)).toMatchObject({ parentTakeId: s2 });
+    expect((await owner.req('GET', '/v1/takes?scope=all')).body.find((t: any) => t.id === v1.id)).toMatchObject({ parentTakeId: s2 });
     const e2 = { version: 1, sourceTakeId: v1.id, sourceDurationSec: 5, segments: [{ inSec: 0, outSec: 4, speed: 1 }], mute: true };
     const v2 = await owner.req('POST', `/v1/takes/${v1.id}/versions`, { uploadId: await upload(a, owner, 'clip', Buffer.from('b')), edits: e2, durationSec: 4, width: 1440, height: 2560 });
     expect(v2.status, JSON.stringify(v2.body)).toBe(200);

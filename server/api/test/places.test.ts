@@ -16,6 +16,7 @@ describe('her world · places', () => {
     ({ owner, members: [member, other] } = await people(a, 2) as any);
     her = await demoModel(owner);
     second = (await owner.req('POST', '/v1/models', { name: 'Second', age: 25, niche: 'Fitness' })).body;
+    await owner.req('PUT', `/v1/models/${second.id}/members`, { userIds: [member.id, other.id] }); // member privacy: handed to both
   });
   afterAll(async () => { await a?.close(); });
   const asUser = async (c: Client, role: 'owner' | 'member') => {
@@ -36,8 +37,11 @@ describe('her world · places', () => {
     const r = await member.req('POST', '/v1/suite/locations', { name: 'Café by the gym', modelId: her.id, tag: '@Cafe', description: 'Corner café with a striped awning, wet cobbles, warm window light' });
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ scope: 'model', modelId: her.id, tag: 'cafe', images: [], image: {} });
-    const list = (await other.req('GET', `/v1/suite/locations?modelId=${her.id}`)).body;
+    const list = (await member.req('GET', `/v1/suite/locations?modelId=${her.id}`)).body;
     expect(list.map((l: any) => l.name)).toEqual(['Café by the gym', 'Rooftop']);
+    // Member privacy: her places go with her (both members were handed her); a studio place is its maker's (and the owner's).
+    expect((await other.req('GET', `/v1/suite/locations?modelId=${her.id}`)).body.map((l: any) => l.name)).toEqual(['Café by the gym']);
+    expect((await owner.req('GET', `/v1/suite/locations?modelId=${her.id}`)).body.map((l: any) => l.name)).toEqual(['Café by the gym', 'Rooftop']);
     // A studio place needs a photo (as before); a tag is unique in her places.
     expect((await member.req('POST', '/v1/suite/locations', { name: 'Bare' })).status).toBe(400);
     const dupe = await member.req('POST', '/v1/suite/locations', { name: 'Other café', modelId: her.id, tag: 'cafe' });

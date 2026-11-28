@@ -13,6 +13,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { and, eq } from 'drizzle-orm';
+import { canSeeRow } from '../auth/access.js';
+type Viewer = { id: string; role: 'owner' | 'member' };
 import { z } from 'zod';
 import type { AuthUser, Ctx } from '../ctx.js';
 import { takes, uploads, type ImageRef } from '../db/schema.js';
@@ -94,24 +96,25 @@ export class SentImages {
   private url(key: string) { return `${this.ctx.config.PUBLIC_URL ?? ''}/uploads/${key}`; }
 
   /** One image as named, checked to be this studio's. */
-  async image(studioId: string, x: z.infer<typeof ImageInSchema>): Promise<ImageRef> {
+  /** `viewer` (member privacy): only their own uploads and takes count; an owner any of the studio's. */
+  async image(studioId: string, x: z.infer<typeof ImageInSchema>, viewer?: Viewer): Promise<ImageRef> {
     if (typeof x === 'string') {
-      const [up] = await this.ctx.db.select().from(uploads).where(and(eq(uploads.id, x), eq(uploads.studioId, studioId)));
+      const [up] = (await this.ctx.db.select().from(uploads).where(and(eq(uploads.id, x), eq(uploads.studioId, studioId)))).filter(r => !viewer || canSeeRow(viewer, r.createdBy));
       // Not an upload: a take or Library still named by its id (its picture; a video's first frame).
-      if (!up) return this.takeFrame(studioId, x).catch(e => { throw e instanceof ApiError && e.status === 404 ? new ApiError(404, 'not_found', /^(s|take|t)_[A-Za-z0-9]+$/.test(x) ? `${x} is a take id, but it is not found in this studio now: that take was deleted (or made in another studio) · suite_feed or library lists the current ids` : `${x} is neither an upload nor a take of this studio (deleted?) · suite_feed or library lists the ids`) : e; });
+      if (!up) return this.takeFrame(studioId, x, undefined, viewer).catch(e => { throw e instanceof ApiError && e.status === 404 ? new ApiError(404, 'not_found', /^(s|take|t)_[A-Za-z0-9]+$/.test(x) ? `${x} is a take id, but it is not found in this studio now: that take was deleted (or made in another studio) · suite_feed or library lists the current ids` : `${x} is neither an upload nor a take of this studio (deleted?) · suite_feed or library lists the ids`) : e; });
       if (!/^image\//i.test(up.contentType)) throw badRequest(`${x} is not an image`);
       return { url: this.url(up.storageKey) };
     }
-    if ('takeId' in x) return this.takeFrame(studioId, x.takeId, x.at);
+    if ('takeId' in x) return this.takeFrame(studioId, x.takeId, x.at, viewer);
     if (x.asset) {
       const { ASSET_KEYS } = await import('./service.js');
       if (ASSET_KEYS.includes(x.asset)) return { asset: x.asset };
       // A take or upload id given as {asset} (ci_666286d167a5: {asset: "s_…"} for a photo take read "Unknown image").
-      if (ID.safeParse(x.asset).success) return this.image(studioId, x.asset);
+      if (ID.safeParse(x.asset).success) return this.image(studioId, x.asset, viewer);
       throw badRequest(`Unknown image ${x.asset}`);
     }
     // The same for an id given as {url}.
-    if (x.url && !x.url.includes('/') && ID.safeParse(x.url).success) return this.image(studioId, x.url);
+    if (x.url && !x.url.includes('/') && ID.safeParse(x.url).success) return this.image(studioId, x.url, viewer);
     const key = keyOf(x.url);
     if (!key) throw badRequest('Only images in this studio can be sent (an upload, a take, a character or outfit picture)');
     if (key.startsWith('assets/')) return { url: x.url };
@@ -123,8 +126,8 @@ export class SentImages {
 
   /** A take's picture: a photo as it is; a video's frame at `at` seconds (default its first; "last": its last frame,
    *  for chaining clips), stored once. */
-  async takeFrame(studioId: string, takeId: string, at?: number | 'last'): Promise<ImageRef> {
-    const [t] = await this.ctx.db.select().from(takes).where(and(eq(takes.id, takeId), eq(takes.studioId, studioId)));
+  async takeFrame(studioId: string, takeId: string, at?: number | 'last', viewer?: Viewer): Promise<ImageRef> {
+    const [t] = (await this.ctx.db.select().from(takes).where(and(eq(takes.id, takeId), eq(takes.studioId, studioId)))).filter(r => !viewer || canSeeRow(viewer, r.userId));
     if (!t) throw new ApiError(404, 'not_found', `Take ${takeId} isn't in this studio (deleted, or not a take id) · suite_feed lists the takes; {url} as MUSE gives it works for any studio picture`);
     if (t.kind === 'shot') {
       if (!t.thumb) throw new ApiError(409, 'not_ready', `${takeId} has no picture yet`);
@@ -147,14 +150,14 @@ export class SentImages {
   }
 
   /** The choice with every image resolved and checked (studio scope). */
-  async resolve(studioId: string, b: SentInput | null | undefined, by: 'claude' | 'person' = 'person'): Promise<Resolved | null> {
+  async resolve(studioId: string, b: SentInput | null | undefined, by: 'claude' | 'person' = 'person', viewer?: Viewer): Promise<Resolved | null> {
     if (!b || !hasSent(b)) return null;
     const who = b.sentImagesBy ?? by;
-    const one = async (x: SentImageIn): Promise<SentImage> => ({ image: await this.image(studioId, x.image), role: x.role, label: x.label || ROLE_WORDS[x.role],
+    const one = async (x: SentImageIn): Promise<SentImage> => ({ image: await this.image(studioId, x.image, viewer), role: x.role, label: x.label || ROLE_WORDS[x.role],
       why: who === 'claude' ? 'chosen by Claude' : 'chosen by you' });
     if (b.sentImages === null) return { add: [], exclude: [], by: who, reset: true };
     if (b.sentImages) return { list: await Promise.all(b.sentImages.map(one)), add: [], exclude: [], by: who };
-    return { add: await Promise.all((b.addImages ?? []).map(one)), exclude: await Promise.all((b.excludeImages ?? []).map(x => this.image(studioId, x))), by: who };
+    return { add: await Promise.all((b.addImages ?? []).map(one)), exclude: await Promise.all((b.excludeImages ?? []).map(x => this.image(studioId, x, viewer))), by: who };
   }
 
   // ---- Claude's choices for pages without a shared draft (outfit sheet, Fill angles), per person and target.
@@ -174,14 +177,14 @@ export class SentImages {
     this.ctx.hub.emit(u.studioId, x => (x.userId === u.id ? { type: 'sentImages', scope, sentImages: input && input.sentImages !== null ? input : null } : null));
   }
   /** A route's choice: the body's own (null = automatic) wins; else what Claude set for this page. */
-  async forRequest(u: { studioId: string; id: string }, body: unknown, scope?: string): Promise<Resolved | null> {
+  async forRequest(u: { studioId: string; id: string; role?: 'owner' | 'member' }, body: unknown, scope?: string): Promise<Resolved | null> {
     const own = sentOfBody(body);
-    if (own) return this.resolve(u.studioId, own);
+    if (own) return this.resolve(u.studioId, own, 'person', u.role ? { id: u.id, role: u.role } : undefined);
     // The Suite composer's draft carries Claude's (or the person's) choice (set_sent_images).
     const inDraft = sentOfBody((body as { draft?: { sent?: unknown } } | null)?.draft?.sent ?? null);
-    if (inDraft) return this.resolve(u.studioId, inDraft);
+    if (inDraft) return this.resolve(u.studioId, inDraft, 'person', u.role ? { id: u.id, role: u.role } : undefined);
     const kept = scope ? this.storedFor(u, scope) : null;
-    return kept ? this.resolve(u.studioId, kept, 'claude') : null;
+    return kept ? this.resolve(u.studioId, kept, 'claude', u.role ? { id: u.id, role: u.role } : undefined) : null;
   }
 }
 

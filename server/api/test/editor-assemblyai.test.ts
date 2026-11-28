@@ -52,7 +52,7 @@ describe('AssemblyAI captions (fake server)', () => {
     const studioId = ((await a.ctx.db.execute(sql`select studio_id from users limit 1`)) as any).rows[0].studio_id as string;
     const id = `take_${Math.random().toString(16).slice(2, 10)}`;
     await a.ctx.storage.put(`c/${id}.mp4`, Buffer.from('video'), 'video/mp4');
-    await a.ctx.db.insert(takes).values({ id, studioId, userId: null, kind: 'take', jobId: null, modelId: null, index: 1, of: 1, title: 't', label: 'HD', engineLabel: 'HD', cost: 1, seed: 1,
+    await a.ctx.db.insert(takes).values({ id, studioId, userId: member.id /* the member's (member privacy) */, kind: 'take', jobId: null, modelId: null, index: 1, of: 1, title: 't', label: 'HD', engineLabel: 'HD', cost: 1, seed: 1,
       status: 'final', thumb: null, prompt: 'p', mediaKey: `c/${id}.mp4`, media: { durationSec, width: 1080, height: 1920, fps: 30, contentType: 'video/mp4' }, createdAt: Date.now() });
     return id;
   };

@@ -63,6 +63,7 @@ describe('runpod controller: one pod per user', () => {
     owner = p.owner; [u1, u2, u3] = p.members as [Client, Client, Client];
     for (const u of [u1, u2, u3]) await owner.req('POST', '/v1/wallets/transfer', { toUserId: u.id, tokens: 500 });
     model1 = (await demoModel(u1)).id; model2 = model1; model3 = model1;
+    await owner.req('PUT', `/v1/models/${model1}/members`, { userIds: [u2.id, u3.id] }); // member privacy: u1's model, handed to u2 and u3
     clip1 = await uploadClip(a, u1); clip2 = await uploadClip(a, u2); clip3 = await uploadClip(a, u3);
   });
   afterAll(async () => { await a.close(); });

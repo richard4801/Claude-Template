@@ -27,7 +27,7 @@ describe.skipIf(!hasFfmpeg)('Claude watches videos', () => {
     studioId = ((await a.ctx.db.execute(sql`select studio_id from users where id = ${c.id}`)) as any).rows[0].studio_id;
     return { id: u!.id, studioId, email: u!.email, role, studioName: 'Test Studio', sessionId: null };
   };
-  const take = (id: string, sid: string, key: string) => a.ctx.db.insert(takes).values({ id, studioId: sid, userId: null, kind: 'take', jobId: null, modelId: null, index: 1, of: 1, title: `Take ${id}`,
+  const take = (id: string, sid: string, key: string, userId: string | null = null) => a.ctx.db.insert(takes).values({ id, studioId: sid, userId, kind: 'take', jobId: null, modelId: null, index: 1, of: 1, title: `Take ${id}`,
     label: 'HD', engineLabel: '', cost: 0, seed: 0, status: 'test', thumb: null, prompt: '', mediaKey: key, media: { durationSec: 4 }, createdAt: Date.now() });
   const call = (u: AuthUser, name: string, input: Record<string, unknown>) => assistantOf(a.ctx).runChatTool(u, 'chat_x', name, input) as Promise<Out>;
 
@@ -51,7 +51,7 @@ describe.skipIf(!hasFfmpeg)('Claude watches videos', () => {
       execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', `testsrc2=s=160x288:d=${d}:r=${r}`, '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', f]);
       await a.ctx.storage.put(k, fs.readFileSync(f), 'video/mp4');
     }
-    await take('take_w1', studioId, 'c/w1.mp4'); await take('take_w2', studioId, 'c/w2.mp4'); await take('take_w3', studioId, 'c/w3.mp4');
+    await take('take_w1', studioId, 'c/w1.mp4', memberU.id); await take('take_w2', studioId, 'c/w2.mp4'); await take('take_w3', studioId, 'c/w3.mp4'); // w1: the member's own (member privacy)
     await take('take_other', 'studio_other', 'c/w1.mp4');
     await take('take_23', studioId, 'c/w23.mp4'); await take('take_65', studioId, 'c/w65.mp4');
     await a.ctx.db.insert(uploads).values({ id: 'up_vid', studioId, kind: 'clip', storageKey: 'u/w4.mp4', contentType: 'video/mp4', bytes: buf.length, state: 'ready', createdAt: Date.now() });

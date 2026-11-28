@@ -4,6 +4,7 @@
 // job). Each member sees their own queue; the owner sees the studio's. The feed shows it at the top of its first page.
 import { and, desc, eq } from 'drizzle-orm';
 import type { AuthUser, Ctx } from '../ctx.js';
+import { mineWhere, type Scope } from '../auth/access.js';
 import { ApiError, badRequest, notFound } from '../errors.js';
 import { uid } from '../lib/util.js';
 import { draftOf } from './drafts.js';
@@ -33,8 +34,10 @@ const emitQueue = (ctx: Ctx, r: Row, e: Record<string, unknown>) =>
   ctx.hub.emit(r.studioId, v => (v.role === 'owner' || v.userId === r.userId ? { type: 'queue', ...e } : null));
 const scope = (u: AuthUser) => u.role === 'owner' ? eq(suiteQueue.studioId, u.studioId) : and(eq(suiteQueue.studioId, u.studioId), eq(suiteQueue.userId, u.id));
 
-export async function listQueue(ctx: Ctx, u: AuthUser) {
-  return (await ctx.db.select().from(suiteQueue).where(scope(u)).orderBy(desc(suiteQueue.createdAt))).map(r => queueView(r, u));
+/** Member privacy: a member's own; the owner's own ("mine", the default) or the studio's ("all"). */
+export async function listQueue(ctx: Ctx, u: AuthUser, which: Scope = 'mine') {
+  const mine = mineWhere(u, suiteQueue.userId, which);
+  return (await ctx.db.select().from(suiteQueue).where(and(scope(u), ...(mine ? [mine] : []))).orderBy(desc(suiteQueue.createdAt))).map(r => queueView(r, u));
 }
 async function row(ctx: Ctx, u: AuthUser, id: string) {
   const [r] = await ctx.db.select().from(suiteQueue).where(and(eq(suiteQueue.id, id), scope(u)));

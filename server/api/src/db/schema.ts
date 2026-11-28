@@ -163,6 +163,18 @@ export const outfits = pgTable('outfits', {
   createdBy: text('created_by'),
   createdAt: ms('created_at').notNull(),
 }, t => [index('outfits_studio_idx').on(t.studioId)]);
+/**
+ * Models the owner hands to members (owner 2026-11-28, "member privacy"): shared use. The owner keeps full access; each
+ * member listed here also sees the model and its outfits and can shoot with it (src/auth/access.ts). Takes stay their maker's.
+ */
+export const modelMembers = pgTable('model_members', {
+  modelId: text('model_id').notNull(),
+  userId: text('user_id').notNull(),
+  studioId: text('studio_id').notNull(),
+  assignedBy: text('assigned_by'),
+  assignedAt: ms('assigned_at').notNull(),
+}, t => [primaryKey({ columns: [t.modelId, t.userId] }), index('model_members_user_idx').on(t.userId)]);
+
 /** An outfit's 7 picture slots (4 body angles, 3 face close-ups), as redo, reorder and slot name them. */
 export const OUTFIT_SLOTS = ['front', 'tq', 'side', 'back', 'face', 'faceTq', 'profile'] as const;
 export type OutfitSlot = (typeof OUTFIT_SLOTS)[number];

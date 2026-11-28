@@ -7,6 +7,7 @@ import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { AuthUser, Ctx } from '../ctx.js';
 import { models } from '../db/schema.js';
+import { canSeeModel, memberModelIds } from '../auth/access.js';
 import { ApiError, badRequest, notFound } from '../errors.js';
 import { PhotoError } from '../images/service.js';
 import { uid } from '../lib/util.js';
@@ -71,7 +72,7 @@ export type PlaceView = ReturnType<typeof locationView>;
 
 async function modelOf(ctx: Ctx, u: AuthUser, id: string) {
   const [m] = await ctx.db.select({ id: models.id, name: models.name, archivedAt: models.archivedAt }).from(models).where(and(eq(models.id, id), eq(models.studioId, u.studioId)));
-  if (!m) throw notFound('Model');
+  if (!m || !(await canSeeModel(ctx, u, m.id))) throw notFound('Model');
   if (m.archivedAt) throw new ApiError(409, 'model_archived', 'This model is archived · restore her in Settings → Archived models');
   return m;
 }
@@ -87,16 +88,24 @@ async function freeTag(ctx: Ctx, u: AuthUser, modelId: string | null, want: stri
   for (let i = 1; ; i++) { const t = i === 1 ? base : `${base.slice(0, 27)}-${i}`; if (!taken.has(t)) return t; }
 }
 
+/**
+ * Member privacy: the places this person sees. The owner: all. A member: the places of the models they see (a model's
+ * places go with her, like her outfits) and the studio places they added themselves.
+ */
+async function visibleRows(ctx: Ctx, u: AuthUser, rows: Row[]) {
+  const ids = await memberModelIds(ctx, u);
+  return ids ? rows.filter(r => (r.modelId ? ids.has(r.modelId) : r.createdBy === u.id)) : rows;
+}
 /** Every place (studio places and each model's), or one model's first then the studio's (`?modelId=`). Newest first. */
 export async function listLocations(ctx: Ctx, u: AuthUser, q: { modelId?: string } = {}) {
-  const rows = await ctx.db.select().from(suiteLocations).where(eq(suiteLocations.studioId, u.studioId)).orderBy(desc(suiteLocations.createdAt));
+  const rows = await visibleRows(ctx, u, await ctx.db.select().from(suiteLocations).where(eq(suiteLocations.studioId, u.studioId)).orderBy(desc(suiteLocations.createdAt)));
   if (!q.modelId) return rows.map(locationView);
   return [...rows.filter(r => r.modelId === q.modelId), ...rows.filter(r => !r.modelId)].map(locationView);
 }
 
 export async function getLocation(ctx: Ctx, u: AuthUser, id: string) {
   const [r] = await ctx.db.select().from(suiteLocations).where(and(eq(suiteLocations.id, id), eq(suiteLocations.studioId, u.studioId)));
-  if (!r) throw notFound('Place');
+  if (!r || !(await visibleRows(ctx, u, [r])).length) throw notFound('Place');
   return r;
 }
 
@@ -271,7 +280,7 @@ const TAG_RE = /(^|[^A-Za-z0-9_.])@([A-Za-z0-9][A-Za-z0-9_-]{0,29})/g;
  * studio's). The prompt comes back with that @tag as the place's name. No place: the prompt as is.
  */
 export async function resolvePlace(ctx: Ctx, u: AuthUser, o: { placeId?: string; prompt: string; modelId?: string | null }): Promise<{ place: ResolvedPlace | null; prompt: string }> {
-  const rows = await ctx.db.select().from(suiteLocations).where(eq(suiteLocations.studioId, u.studioId));
+  const rows = await visibleRows(ctx, u, await ctx.db.select().from(suiteLocations).where(eq(suiteLocations.studioId, u.studioId)));
   const visible = rows.filter(r => !r.modelId || r.modelId === o.modelId);
   let row: Row | undefined;
   if (o.placeId) {

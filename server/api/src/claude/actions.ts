@@ -148,7 +148,7 @@ export const ACTION_TOOLS: GatedTool[] = [
     description: 'Deletes a take or edited version from the Library for good (as Discard on its screen). Needs the person\'s go-ahead.',
     props: { takeId: str('The take', 80) }, required: ['takeId'],
     plan: async (env, a) => {
-      const t = await appCall(env.ctx, env.user, 'GET', '/v1/takes').then((rows: { id: string; title?: string; name?: string }[]) => rows.find(x => x.id === a.takeId));
+      const t = await appCall(env.ctx, env.user, 'GET', '/v1/takes?scope=all').then((rows: { id: string; title?: string; name?: string }[]) => rows.find(x => x.id === a.takeId));
       if (!t) throw notFound('Take');
       return { summary: `Delete “${t.name ?? t.title ?? t.id}” from the Library`, method: 'DELETE', url: `/v1/takes/${enc(id(a.takeId, 'takeId'))}` };
     } }),
@@ -171,7 +171,7 @@ export const ACTION_TOOLS: GatedTool[] = [
     description: 'Cancels a running or waiting generation job (or removes a finished one from the Queue), as on the Queue screen. Use queue_list for ids. Needs the person\'s go-ahead.',
     props: { jobId: str('The job', 80) }, required: ['jobId'],
     plan: async (env, a) => {
-      const jobs = await appCall(env.ctx, env.user, 'GET', '/v1/jobs');
+      const jobs = await appCall(env.ctx, env.user, 'GET', '/v1/jobs?scope=all');
       const j = ((Array.isArray(jobs) ? jobs : jobs?.jobs ?? []) as { id: string; title?: string; status?: string }[]).find(x => x.id === a.jobId);
       if (!j) throw notFound('Job');
       return { summary: `Cancel the job “${j.title ?? j.id}” (${j.status ?? 'unknown'})`, method: 'DELETE', url: `/v1/jobs/${enc(id(a.jobId, 'jobId'))}` };
@@ -180,7 +180,7 @@ export const ACTION_TOOLS: GatedTool[] = [
     description: 'Clears every failed job off the Queue for good, as "Clear all failed" there (the owner: the whole studio\'s; a member: their own). ONE Approve card for all of them. Without confirm it says how many and which. Needs the person\'s go-ahead.',
     props: {}, required: [],
     plan: async (env) => {
-      const all = await appCall(env.ctx, env.user, 'GET', '/v1/jobs') as { id: string; title?: string; state?: string; userId?: string }[];
+      const all = await appCall(env.ctx, env.user, 'GET', '/v1/jobs?scope=all') as { id: string; title?: string; state?: string; userId?: string }[];
       const failed = (Array.isArray(all) ? all : []).filter(j => j.state === 'failed' && (env.user.role === 'owner' || j.userId === env.user.id));
       if (!failed.length) throw badRequest('Nothing to clear: no failed jobs on the Queue');
       const shown = failed.slice(0, 5).map(j => `“${j.title ?? j.id}”`).join(', ');
@@ -326,7 +326,7 @@ export const ACTION_TOOLS: GatedTool[] = [
     description: 'Starts every queued generation job, as Run queue on Home/Queue. Paid: without confirm it lists them with the total.',
     props: {}, required: [],
     plan: async env => {
-      const jobs = await appCall(env.ctx, env.user, 'GET', '/v1/jobs');
+      const jobs = await appCall(env.ctx, env.user, 'GET', '/v1/jobs?scope=all');
       const q = ((Array.isArray(jobs) ? jobs : jobs?.jobs ?? []) as { state?: string; status?: string; kind?: string; cost?: number; estimate?: number }[])
         .filter(j => (j.state ?? j.status) === 'queued' && (j.kind ?? 'render') === 'render');
       if (!q.length) throw new ApiError(409, 'queue_empty', 'Nothing is queued');
@@ -405,7 +405,7 @@ export const ACTION_TOOLS: GatedTool[] = [
     description: 'Runs a finished or failed video job again with exactly its settings (queue_list for ids), as Run again on the Queue. Photo jobs are run again from the AI Suite (set the draft and request the shot). Paid: without confirm it gives the price.',
     props: { jobId: str('The job', 80) }, required: ['jobId'],
     plan: async (env, a) => {
-      const jobs = await appCall(env.ctx, env.user, 'GET', '/v1/jobs');
+      const jobs = await appCall(env.ctx, env.user, 'GET', '/v1/jobs?scope=all');
       const j = ((Array.isArray(jobs) ? jobs : jobs?.jobs ?? []) as { id: string; title?: string; modelId?: string; outfitId?: string; cost?: number; request?: Record<string, unknown> }[]).find(x => x.id === a.jobId);
       if (!j?.request) throw notFound('Job');
       if (j.request.engine === 'photo' || j.request.tool === 'photo') throw badRequest('A photo job runs again from the AI Suite: set the draft (suite_set_draft) and request the shot');

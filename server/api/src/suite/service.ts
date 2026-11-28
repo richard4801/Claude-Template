@@ -1,6 +1,7 @@
 // AI suite · the service behind /v1/suite: catalog, settings, estimate, shots (as render jobs on the existing
 // job/wallet pipeline: hold → run → exact settle, or full refund), and the suite line that runs them.
 import { suiteSourceTooLong } from '../imports/limits.js';
+import { canSeeModel, canSeeRow } from '../auth/access.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -313,13 +314,15 @@ export class SuiteService {
   }
 
   // ------------------------------------------------------------------ character
-  async character(studioId: string, modelId?: string, outfitId?: string): Promise<Character | null> {
+  /** Her for a shot: a model this person sees (member privacy: one not handed to them is "Model not found"). */
+  async character(u: AuthUser, modelId?: string, outfitId?: string): Promise<Character | null> {
     if (!modelId) return null;
+    const studioId = u.studioId;
     const [m] = await this.ctx.db.select().from(models).where(and(eq(models.id, modelId), eq(models.studioId, studioId)));
-    if (!m) throw notFound('Model');
+    if (!m || !(await canSeeModel(this.ctx, u, m.id))) throw notFound('Model');
     if (m.archivedAt) throw new ApiError(409, 'model_archived', 'This model is archived · restore her in Settings → Archived models');
     const [o] = outfitId ? await this.ctx.db.select().from(outfits).where(and(eq(outfits.id, outfitId), eq(outfits.studioId, studioId))) : [];
-    if (outfitId && !o) throw notFound('Outfit');
+    if (outfitId && (!o || !(await canSeeModel(this.ctx, u, o.modelId)))) throw notFound('Outfit');
     const refs = replicateReferencesFor(m, o);
     return { name: m.name, look: m.look || `${m.age}-year-old woman`, neverAdd: m.neverAdd,
       images: refs.filter(r => !r.label.startsWith('outfit')),
@@ -407,7 +410,7 @@ export class SuiteService {
     }
     if (r.mode === 'extend' || r.extend) return this.extendPlan(u, r, choice);
     const prefs = await this.prefs(u.studioId);
-    const character = await this.character(u.studioId, r.modelId, r.outfitId);
+    const character = await this.character(u, r.modelId, r.outfitId);
     // Her world (plans/model-world.md §1): `placeId` or an @tag in the prompt → the place's photo (or words) in the plan.
     const placed = await resolvePlace(this.ctx, u, { placeId: r.placeId, prompt: r.prompt, modelId: r.modelId });
     r.prompt = placed.prompt;
@@ -508,7 +511,7 @@ export class SuiteService {
     const missing = remixIncomplete(x);
     if (missing) throw new ApiError(400, missing.startsWith('Turn on') ? 'remix_empty' : 'remix_incomplete', missing);
     const [clip] = await this.ctx.db.select().from(clips).where(and(eq(clips.id, r.clipId), eq(clips.studioId, u.studioId)));
-    if (!clip) throw notFound('Clip');
+    if (!clip || !canSeeRow(u, clip.createdBy)) throw notFound('Clip');
     if (!clip.storageKey) throw badRequest('Upload the clip file first');
     const prefs = await this.prefs(u.studioId);
     // 4c: members pick any model the owner hasn't hidden from them; Auto skips the hidden ones too.
@@ -521,13 +524,13 @@ export class SuiteService {
       (e as any).tried = pick.tried;
       throw e;
     }
-    const her = x.character?.kind === 'model' ? await this.character(u.studioId, x.character.modelId, x.outfit?.kind === 'outfit' ? x.outfit.outfitId : undefined) : null;
+    const her = x.character?.kind === 'model' ? await this.character(u, x.character.modelId, x.outfit?.kind === 'outfit' ? x.outfit.outfitId : undefined) : null;
     if (her && !her.images.length) throw badRequest('Character: her character sheet has no pictures yet');
     let outfitOnly: Character['outfit'] = null;
     if (x.outfit?.kind === 'outfit' && !her) {
       const [o] = await this.ctx.db.select({ modelId: outfits.modelId }).from(outfits).where(and(eq(outfits.id, x.outfit.outfitId), eq(outfits.studioId, u.studioId)));
       if (!o) throw notFound('Outfit');
-      outfitOnly = (await this.character(u.studioId, o.modelId, x.outfit.outfitId))?.outfit ?? null;
+      outfitOnly = (await this.character(u, o.modelId, x.outfit.outfitId))?.outfit ?? null;
     }
     if (x.outfit?.kind === 'outfit' && !(her?.outfit ?? outfitOnly)?.images.length) throw badRequest('Outfit: this outfit has no pictures yet');
     const texts = await this.ctx.prompts.texts(u.studioId);
@@ -563,8 +566,8 @@ export class SuiteService {
     const { remix: x, clipId, range } = p.data;
     let clipSeconds: number | null = null;
     if (clipId) {
-      const [clip] = await this.ctx.db.select({ s: clips.durationSec }).from(clips).where(and(eq(clips.id, clipId), eq(clips.studioId, u.studioId)));
-      if (!clip) throw notFound('Clip');
+      const [clip] = await this.ctx.db.select({ s: clips.durationSec, by: clips.createdBy }).from(clips).where(and(eq(clips.id, clipId), eq(clips.studioId, u.studioId)));
+      if (!clip || !canSeeRow(u, clip.by)) throw notFound('Clip');
       clipSeconds = clip.s;
     }
     const prefs = await this.prefs(u.studioId);
@@ -672,7 +675,7 @@ export class SuiteService {
     if (!r.clipId) throw badRequest('Recast needs the source clip (clipId)');
     if (!r.cast?.length) throw badRequest('Recast needs a cast: who in the clip becomes which character');
     const [clip] = await this.ctx.db.select().from(clips).where(and(eq(clips.id, r.clipId), eq(clips.studioId, u.studioId)));
-    if (!clip) throw notFound('Clip');
+    if (!clip || !canSeeRow(u, clip.createdBy)) throw notFound('Clip');
     if (!clip.storageKey) throw badRequest('Upload the clip file first');
     // A long Library clip (imports go up to 60 min, for edits): said plainly, with the numbers for the trim.
     const long = suiteSourceTooLong(clip.durationSec, 'Recast');
@@ -688,7 +691,7 @@ export class SuiteService {
     const clipTalk = r.cast.length === 1 && r.cast[0]!.speaking === undefined ? await resolveSpeaking(this.ctx, clip, undefined) : null;
     const members = [];
     for (const c of r.cast) {
-      const character = await this.character(u.studioId, c.characterId, c.outfitId);
+      const character = await this.character(u, c.characterId, c.outfitId);
       if (!character?.images.length) throw badRequest('Each recast character needs a character sheet');
       const speaking: 'yes' | 'no' | 'unknown' = typeof c.speaking === 'boolean' ? (c.speaking ? 'yes' : 'no')
         : clipTalk && clipTalk.source !== 'default' ? (clipTalk.speaking ? 'yes' : 'no') : 'unknown';
@@ -842,7 +845,7 @@ export class SuiteService {
     if (hosted && !this.ctx.replicate.configured) throw new ApiError(400, 'engine_unavailable', "Swap isn't available right now");
     if (!hosted && this.ctx.gpu.mode !== 'simulated') this.ctx.jobs.requireCapabilities(req.engine as 'h3' | 'viggle');
     const [clip] = await this.ctx.db.select().from(clips).where(and(eq(clips.id, req.clipId), eq(clips.studioId, u.studioId)));
-    if (!clip) throw notFound('Clip');
+    if (!clip || !canSeeRow(u, clip.createdBy)) throw notFound('Clip');
     const long = suiteSourceTooLong(clip.durationSec, 'Swap');
     if (long) throw long;
     const rr: P.RenderReq = !choice ? { engine: 'replicate', quality: req.quality, takes: req.takes, clipSeconds: clip?.durationSec, pricePerSec: this.ctx.jobs.qualityPrice(req.quality) }
@@ -923,7 +926,7 @@ export class SuiteService {
   /** A shot's details: the job view, plus the plan's engine for the owner. */
   async shot(u: AuthUser, id: string) {
     const j = await this.ctx.jobs.get(id);
-    if (!j || j.studioId !== u.studioId || !isSuiteJob(j) || j.hiddenAt) throw notFound('Shot');
+    if (!j || j.studioId !== u.studioId || !isSuiteJob(j) || j.hiddenAt || !canSeeRow(u, j.userId)) throw notFound('Shot');
     const plan = (j.stats as any)?.suite?.plan as ShotPlan | undefined;
     const words = plan ? await this.wordsFor(u) : (s: string) => s;
     const view = { job: this.ctx.jobs.view(j, u), warnings: plan ? [...plan.notes, ...plan.camera.notes].map(words) : [] };

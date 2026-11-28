@@ -1,6 +1,7 @@
 // Identity LoRA (plans/lora-training.md): build a 30-shot training set with the image engine, the user reviews it,
 // then training runs on the GPU controller as job kind "lora-train". Same states and prices as the mock.
 import { eq } from 'drizzle-orm';
+import { canSeeModel } from '../auth/access.js';
 import { PhotoError } from '../images/service.js';
 import type { AuthUser, Ctx } from '../ctx.js';
 import { loras, models, type ImageRef, type LoraCandidate } from '../db/schema.js';
@@ -31,12 +32,16 @@ export class LoraService {
   }
   private emit(l: LoraRow) { this.ctx.hub.emit(l.studioId, { type: 'lora', lora: this.view(l) }); }
 
-  private async model(user: { studioId: string }, modelId: string) {
+  /** Member privacy: a model this person sees (one not handed to them is a 404). */
+  private async model(user: { studioId: string; id?: string; role?: AuthUser['role'] }, modelId: string) {
     const [m] = await this.ctx.db.select().from(models).where(eq(models.id, modelId));
     if (!m || m.studioId !== user.studioId) throw notFound('Model');
+    if (user.id && user.role) {
+      if (!(await canSeeModel(this.ctx, { id: user.id, studioId: user.studioId, role: user.role }, m.id))) throw notFound('Model');
+    }
     return m;
   }
-  async row(user: { studioId: string }, modelId: string): Promise<LoraRow> {
+  async row(user: { studioId: string; id?: string; role?: AuthUser['role'] }, modelId: string): Promise<LoraRow> {
     await this.model(user, modelId);
     const [l] = await this.ctx.db.select().from(loras).where(eq(loras.modelId, modelId));
     if (l) return l;

@@ -28,6 +28,7 @@ describe('photo templates', () => {
     const p = await people(a, 2); owner = p.owner; tess = p.members[0]!; mo = p.members[1]!;
     for (const m of [tess, mo]) await owner.req('POST', '/v1/wallets/transfer', { toUserId: m.id, tokens: 1000 });
     modelId = (await demoModel(tess)).id;
+    await owner.req('PUT', `/v1/models/${modelId}/members`, { userIds: [mo.id] }); // member privacy: tess's model, handed to mo too
   });
   afterAll(async () => { await a.close(); });
 
@@ -178,10 +179,12 @@ describe('photo templates', () => {
     }
     expect(new Set(rows.map(x => x.seed)).size).toBeGreaterThan(1);
     expect(new Set(rows.map(x => JSON.stringify(x.variation))).size).toBeGreaterThan(1);
-    // The template owner sees the full prompt and the draws on the same shots.
-    const asOwner = (await tess.req('GET', '/v1/takes')).body.filter((t: any) => t.templateId === tpl.id);
-    expect(asOwner[0].prompt).toContain(SECRET);
-    expect(asOwner[0].variation.pose).toMatch(/^pose-/);
+    // Member privacy: another member (even the template's maker) doesn't see mo's shots; the studio owner does, with the
+    // public prompt (the hidden layers stay the template maker's).
+    expect((await tess.req('GET', '/v1/takes')).body.filter((t: any) => t.templateId === tpl.id)).toEqual([]);
+    const asStudioOwner = (await owner.req('GET', '/v1/takes?scope=all')).body.filter((t: any) => t.templateId === tpl.id);
+    expect(asStudioOwner).toHaveLength(4);
+    expect(asStudioOwner[0].prompt).not.toContain(SECRET);
     // Uses and recent results.
     const d = (await mo.req('GET', `/v1/templates/${tpl.id}`)).body;
     expect(d.uses).toBe(1);
@@ -247,7 +250,7 @@ describe('photo templates', () => {
       noLeak(r.body);
     }
     // The studio owner is a non-owner of Tess's template too.
-    noLeak((await owner.req('GET', '/v1/takes')).body);
+    noLeak((await owner.req('GET', '/v1/takes?scope=all')).body);
     noLeak((await owner.req('GET', `/v1/templates/${tpl.id}`)).body);
   });
 

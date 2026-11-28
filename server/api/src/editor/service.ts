@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { and, desc, eq, ne, sql } from 'drizzle-orm';
+import { canSeeRow } from '../auth/access.js';
 import type { AuthUser, Ctx } from '../ctx.js';
 import { studioSettings, takes, uploads } from '../db/schema.js';
 import { ApiError, badRequest, notFound } from '../errors.js';
@@ -207,7 +208,7 @@ export class EditorAiService {
     if (!s || typeof s !== 'object') throw badRequest('source: {takeId} or {uploadId, durationSec}');
     if (typeof s.takeId === 'string') {
       const [t] = await this.ctx.db.select().from(takes).where(and(eq(takes.id, s.takeId), eq(takes.studioId, u.studioId)));
-      if (!t) throw notFound('Take');
+      if (!t || !canSeeRow(u, t.userId)) throw notFound('Take'); // member privacy
       if (!t.mediaKey || !(t.kind === 'take' || (t.kind as string) === 'edit')) throw badRequest('source.takeId: must be a video take');
       const d = Number((t.media as { durationSec?: number } | null)?.durationSec ?? s.durationSec);
       if (!(d > 0)) throw badRequest('source.durationSec: unknown video length');
@@ -217,7 +218,7 @@ export class EditorAiService {
         ...(md.width && md.height ? { size: { width: md.width, height: md.height, ...(md.fps ? { fps: md.fps } : {}) } } : {}) };
     }
     if (typeof s.uploadId === 'string') {
-      const [up] = await this.ctx.db.select().from(uploads).where(and(eq(uploads.id, s.uploadId), eq(uploads.studioId, u.studioId)));
+      const [up] = (await this.ctx.db.select().from(uploads).where(and(eq(uploads.id, s.uploadId), eq(uploads.studioId, u.studioId)))).filter(x => canSeeRow(u, x.createdBy));
       if (!up) throw notFound('Upload');
       if (!/^(video|audio)\//.test(up.contentType)) throw badRequest('source.uploadId: must be a video or audio upload');
       if (typeof s.durationSec !== 'number' || !(s.durationSec > 0)) throw badRequest('source.durationSec: required for an upload');
@@ -431,14 +432,14 @@ export class EditorAiService {
     if (!s || typeof s !== 'object') throw badRequest('source: {takeId} or {uploadId} of a photo');
     if (typeof s.takeId === 'string') {
       const [t] = await this.ctx.db.select().from(takes).where(and(eq(takes.id, s.takeId), eq(takes.studioId, u.studioId)));
-      if (!t) throw notFound('Take');
+      if (!t || !canSeeRow(u, t.userId)) throw notFound('Take'); // member privacy
       const md = (t.media ?? {}) as { width?: number; height?: number; contentType?: string; durationSec?: number };
       const ct = md.contentType ?? (/\.(png)$/i.test(t.mediaKey ?? '') ? 'image/png' : /\.(jpe?g)$/i.test(t.mediaKey ?? '') ? 'image/jpeg' : /\.webp$/i.test(t.mediaKey ?? '') ? 'image/webp' : '');
       if (!t.mediaKey || !ct.startsWith('image/')) throw badRequest('source.takeId: must be a photo');
       return { source: { takeId: t.id, durationSec: 0 }, key: t.mediaKey, contentType: ct, ...(md.width && md.height ? { size: { width: md.width, height: md.height } } : {}) };
     }
     if (typeof s.uploadId === 'string') {
-      const [up] = await this.ctx.db.select().from(uploads).where(and(eq(uploads.id, s.uploadId), eq(uploads.studioId, u.studioId)));
+      const [up] = (await this.ctx.db.select().from(uploads).where(and(eq(uploads.id, s.uploadId), eq(uploads.studioId, u.studioId)))).filter(x => canSeeRow(u, x.createdBy));
       if (!up) throw notFound('Upload');
       if (!/^image\/(png|jpeg|webp)$/.test(up.contentType)) throw badRequest('source.uploadId: must be a photo (PNG, JPEG or WebP)');
       if (!(await this.ctx.storage.head(up.storageKey))) throw new ApiError(409, 'upload_missing', 'The file has not arrived yet · upload it to the URL first');

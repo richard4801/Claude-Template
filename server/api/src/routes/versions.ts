@@ -6,9 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import { and, desc, eq, sql } from 'drizzle-orm';
+import { mineWhere, visibleTake } from '../auth/access.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { Ctx } from '../ctx.js';
+import type { AuthUser, Ctx } from '../ctx.js';
 import { takes, uploads, type ImageRef } from '../db/schema.js';
 import { ApiError, badRequest, notFound } from '../errors.js';
 import { uid } from '../lib/util.js';
@@ -84,10 +85,9 @@ export async function registerVersionRoutes(app: FastifyInstance, ctx: Ctx) {
   const uploadUrl = (key: string) => `${pub}/uploads/${key}`;
   const emitTake = (t: typeof takes.$inferSelect) => void ctx.hub.emit(t.studioId, v => ({ type: 'take', take: takeView(t, pub, v.userId) }));
 
-  async function sourceTake(studioId: string, id: string) {
-    const [t] = await db.select().from(takes).where(and(eq(takes.id, id), eq(takes.studioId, studioId)));
-    if (!t) throw notFound('Take');
-    return t;
+  /** A take this person sees (member privacy: someone else's is a 404). */
+  async function sourceTake(u: AuthUser, id: string) {
+    return visibleTake(ctx, u, id);
   }
 
   /** A thumbnail the app uploaded: a presigned image upload, or an ImageRef from POST /v1/uploads/images. Must be this studio's. */
@@ -144,7 +144,7 @@ export async function registerVersionRoutes(app: FastifyInstance, ctx: Ctx) {
   }
 
   /** Saves an edit as a new take: a version of `srcId`, or (null) a blank project's first save as a new Library video. */
-  async function saveEdit(u: { id: string; studioId: string }, srcId: string | null, body: unknown) {
+  async function saveEdit(u: AuthUser, srcId: string | null, body: unknown) {
     // Editor v2 (workstream 3): a v2 project is checked by editor/versions.ts (its own size limit and rules).
     const v2 = ((body as { edits?: { version?: unknown } } | null)?.edits?.version) === 2;
     if (srcId === null && !v2) throw badRequest('edits.version: a blank project is saved as version 2');
@@ -152,11 +152,11 @@ export async function registerVersionRoutes(app: FastifyInstance, ctx: Ctx) {
     const b = parse(VersionBody, body);
     if (b.edits === undefined) throw badRequest('edits: Required');
     const edits = v2 ? (b.edits as EditList) : (parse(EditListSchema, b.edits, 'edits') as EditList);
-    const expected = v2 ? (await checkProject(ctx, u.studioId, b.edits, srcId ?? BLANK_SOURCE)).durationSec : checkEditList(edits);
+    const expected = v2 ? (await checkProject(ctx, u.studioId, b.edits, srcId ?? BLANK_SOURCE, u)).durationSec : checkEditList(edits);
     if (Math.abs(b.durationSec - expected) > Math.max(0.5, expected * 0.05))
       throw badRequest(`durationSec: ${b.durationSec.toFixed(2)} s doesn't match the edit list (${expected.toFixed(2)} s)`);
 
-    const src = srcId === null ? null : await sourceTake(u.studioId, srcId);
+    const src = srcId === null ? null : await sourceTake(u, srcId);
     if (src && !isVideo(src)) throw badRequest('Edit works on a video take');
     if (src && edits.sourceTakeId !== src.id) throw badRequest('edits.sourceTakeId: must be the take in the URL');
 
@@ -195,9 +195,10 @@ export async function registerVersionRoutes(app: FastifyInstance, ctx: Ctx) {
   app.post('/v1/edits', async req => saveEdit(req.user, null, req.body));
 
   app.get<{ Params: { id: string } }>('/v1/takes/:id/versions', async req => {
-    const src = await sourceTake(req.user.studioId, req.params.id);
+    const src = await sourceTake(req.user, req.params.id);
+    const mine = mineWhere(req.user, takes.userId, 'all'); // a member: only their own edited versions
     const rows = await db.select().from(takes)
-      .where(and(eq(takes.studioId, req.user.studioId), sql`${takes.kind} = 'edit'`, sql`${takes.media}->>'parentTakeId' = ${src.id}`))
+      .where(and(eq(takes.studioId, req.user.studioId), sql`${takes.kind} = 'edit'`, sql`${takes.media}->>'parentTakeId' = ${src.id}`, mine))
       .orderBy(desc(takes.createdAt));
     return rows.map(t => takeView(t, pub, req.user.id));
   });

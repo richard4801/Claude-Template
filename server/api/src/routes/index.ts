@@ -10,7 +10,7 @@ import { and, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AuthUser, Ctx } from '../ctx.js';
-import { accounts, clips, invites, jobs, ledger, loras, models, outfits, posts, sessions, studioSettings, takes, uploads, users, wallets, type ImageRef, type OutfitReplaced, type OutfitSlot, type SheetSlot, type SheetVersion } from '../db/schema.js';
+import { accounts, clips, invites, jobs, ledger, loras, modelMembers, models, outfits, posts, sessions, studioSettings, takes, uploads, users, wallets, type ImageRef, type OutfitReplaced, type OutfitSlot, type SheetSlot, type SheetVersion } from '../db/schema.js';
 import { ApiError, badRequest, notFound, ownerOrCreator } from '../errors.js';
 import { gpuOffError } from '../gpu/controller.js';
 import { compact, dayStart, monthStart, uid } from '../lib/util.js';
@@ -21,6 +21,7 @@ import { cameraValues, characterSheetShot, collageLine, outfitEditPrompt, outfit
 import { BODY_SLOTS, bodySlotOf, identityRefs, IDENTITY_REFS_MAX, IDENTITY_REFS_MIN, retakeRefs, type IdentityRef } from '../images/identity.js';
 import { applySent, sameImage, sentImagesOf, sentOfBody, whyOf, type Resolved, type SentView } from '../images/sent.js';
 import { createInvite, revokeSession, signin, signup } from '../auth/auth.js';
+import { assignmentsByUser, canSeeRow, isOwner, mineWhere, modelMemberIds, modelsWhere, scoped, scopeOf, setModelMembers, visibleOutfit, visibleTake } from '../auth/access.js';
 import { accountView, PLATFORMS, platformOf } from '../services/posts.js';
 import { linkChat, takeView, takeViewCols } from '../services/jobs.js';
 import { resultsOf } from '../claude/results.js';
@@ -110,9 +111,14 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
   };
   const asUser = (v: { userId: string; studioId: string; role: 'owner' | 'member' }) => ({ id: v.userId, studioId: v.studioId, role: v.role, email: '', studioName: '', sessionId: null }) as AuthUser;
 
-  /** A model of the studio; `forWork` refuses an archived one (plans/api.md "Model tools" §7). */
+  /**
+   * A model of the studio that this person sees (member privacy: a member sees the models handed to them and the ones they
+   * made, auth/access.ts; any other is a 404). `forWork` refuses an archived one (plans/api.md "Model tools" §7). A model
+   * handed to a member is shared use: they work with her as before; deleting and archiving stay her owner's or maker's.
+   */
   async function model(u: AuthUser, id: string, forWork = false) {
-    const [m] = await db.select().from(models).where(and(eq(models.id, id), eq(models.studioId, u.studioId)));
+    const vis = modelsWhere(ctx, u);
+    const [m] = await db.select().from(models).where(and(eq(models.id, id), eq(models.studioId, u.studioId), ...(vis ? [vis] : [])));
     if (!m) throw notFound('Model');
     if (forWork && m.archivedAt) throw new ApiError(409, 'model_archived', 'This model is archived · restore her in Settings → Archived models');
     return m;
@@ -193,8 +199,32 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
   app.get('/v1/models', async req => {
     const archived = ['1', 'true'].includes(String((req.query as any)?.archived ?? ''));
     if (archived && req.user.role !== 'owner') throw new ApiError(403, 'owner_only', 'Only the studio owner can see archived models');
-    const rows = await db.select().from(models).where(and(eq(models.studioId, req.user.studioId), archived ? isNotNull(models.archivedAt) : isNull(models.archivedAt))).orderBy(models.createdAt);
-    return rows.map(modelView);
+    const vis = modelsWhere(ctx, req.user); // a member: the models handed to them and their own
+    const rows = await db.select().from(models).where(and(eq(models.studioId, req.user.studioId), archived ? isNotNull(models.archivedAt) : isNull(models.archivedAt), ...(vis ? [vis] : []))).orderBy(models.createdAt);
+    if (!isOwner(req.user)) return rows.map(modelView);
+    // The owner: who each model is handed to (Members → assign models) and who made it.
+    const assigned = await db.select({ modelId: modelMembers.modelId, userId: modelMembers.userId }).from(modelMembers).where(eq(modelMembers.studioId, req.user.studioId));
+    return rows.map(m => ({ ...modelView(m), memberIds: assigned.filter(a => a.modelId === m.id).map(a => a.userId), createdBy: m.createdBy ?? undefined }));
+  });
+  // Handing a model to members (owner 2026-11-28): shared use. The owner keeps full access; each listed member also sees
+  // her and her outfits and can shoot with her (their takes stay their own). PUT replaces the whole list.
+  app.get<{ Params: { id: string } }>('/v1/models/:id/members', { config: { owner: true } }, async req => {
+    const m = await model(req.user, req.params.id);
+    return { modelId: m.id, userIds: await modelMemberIds(ctx, req.user.studioId, m.id) };
+  });
+  app.put<{ Params: { id: string } }>('/v1/models/:id/members', { config: { owner: true } }, async req => {
+    const b = parse(z.object({ userIds: z.array(z.string().min(1).max(80)).max(200) }).strict(), req.body);
+    const m = await model(req.user, req.params.id);
+    const r = await setModelMembers(ctx, req.user, m.id, b.userIds);
+    // Those who gained her get her (and her outfits) live; those who lost her drop her by id. Owners' Members lists follow.
+    for (const uid of r.added) {
+      void ctx.hub.emitTo(uid, scoped({ type: 'model', model: modelView(m) }));
+      const os = await db.select().from(outfits).where(eq(outfits.modelId, m.id));
+      for (const o of os) void ctx.hub.emitTo(uid, scoped({ type: 'outfit', outfit: outfitView(o) }));
+    }
+    for (const uid of r.removed) if (m.createdBy !== uid) void ctx.hub.emitTo(uid, scoped({ type: 'model', op: 'delete', id: m.id, reason: 'unassigned' }));
+    for (const uid of [...r.added, ...r.removed]) void memberView(req.user.studioId, uid).then(mv => ctx.hub.emitOwners(req.user.studioId, { type: 'member', member: mv })).catch(() => {});
+    return { modelId: m.id, userIds: r.userIds };
   });
   // Archive (owner): hidden from every list and picker, nothing deleted.
   for (const [path, on] of [['archive', true], ['unarchive', false]] as const) {
@@ -238,6 +268,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
   app.delete<{ Params: { id: string } }>('/v1/models/:id', async (req, reply) => {
     const m = await model(req.user, req.params.id);
     ownerOrCreator(req.user, m.createdBy, 'character');
+    const audience = new Set([...(await modelMemberIds(ctx, m.studioId, m.id)), ...(m.createdBy ? [m.createdBy] : [])]);
     // Her outfits, LoRAs and training set, linked accounts and posts that haven't gone out go with her.
     const running = await db.select().from(jobs).where(and(eq(jobs.modelId, m.id), eq(jobs.state, 'running')));
     for (const j of running) await ctx.jobs.cancel(j, 'Model deleted');
@@ -245,9 +276,10 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
     await db.delete(loras).where(eq(loras.modelId, m.id));
     await db.delete(accounts).where(eq(accounts.modelId, m.id));
     await db.delete(posts).where(and(eq(posts.modelId, m.id), ne(posts.state, 'posted')));
+    await db.delete(modelMembers).where(eq(modelMembers.modelId, m.id));
     await db.delete(models).where(eq(models.id, m.id));
-    // Her outfits and posts went with her: the apps drop them by modelId.
-    ctx.hub.emit(m.studioId, { type: 'model', op: 'delete', id: m.id });
+    // Her outfits and posts went with her: the apps drop them by modelId (sent to the owners and to whoever saw her).
+    ctx.hub.emit(m.studioId, v => (v.role === 'owner' || audience.has(v.userId) ? scoped({ type: 'model', op: 'delete', id: m.id }) : null));
     return reply.status(204).send();
   });
   app.put<{ Params: { id: string; slot: string } }>('/v1/models/:id/slots/:slot', async req => {
@@ -370,8 +402,10 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
   // ------------------------------------------------------------------ outfits
   app.get('/v1/outfits', async req => {
     // Outfits of archived models are left out with them.
-    const hidden = new Set((await db.select({ id: models.id }).from(models).where(and(eq(models.studioId, req.user.studioId), isNotNull(models.archivedAt)))).map(x => x.id));
-    return (await db.select().from(outfits).where(eq(outfits.studioId, req.user.studioId)).orderBy(outfits.createdAt)).filter(o => !hidden.has(o.modelId)).map(outfitView);
+    // Member privacy: outfits follow their model (a member gets the outfits of the models they see).
+    const vis = modelsWhere(ctx, req.user);
+    const shown = new Set((await db.select({ id: models.id }).from(models).where(and(eq(models.studioId, req.user.studioId), isNull(models.archivedAt), ...(vis ? [vis] : [])))).map(x => x.id));
+    return (await db.select().from(outfits).where(eq(outfits.studioId, req.user.studioId)).orderBy(outfits.createdAt)).filter(o => shown.has(o.modelId)).map(outfitView);
   });
   /**
    * Outfit face close-ups (owner 2026-11-11: "every outfit would come with its own hair, facial accessories and make-up"):
@@ -612,8 +646,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
   /** Outfits whose missing angles are being made (refused for delete and a second fill until they finish). */
   const filling = new Set<string>();
   const outfitToChange = async (u: AuthUser, id: string, change = false) => {
-    const [o] = await db.select().from(outfits).where(and(eq(outfits.id, id), eq(outfits.studioId, u.studioId)));
-    if (!o) throw notFound('Outfit');
+    const o = await visibleOutfit(ctx, u, id); // a model this person doesn't see: its outfits are a 404 too
     if (change && u.role !== 'owner' && o.createdBy !== u.id) throw new ApiError(403, 'owner_only', 'Only the studio owner or whoever made this outfit can change it');
     return o;
   };
@@ -630,8 +663,9 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
     if (stillMaking(o)) throw new ApiError(409, 'outfit_busy', 'This outfit is still being made · delete it when it finishes');
     // Takes and photos made with it are kept (they carry their own pictures); her list drops it.
     const [m] = await db.select().from(models).where(and(eq(models.id, o.modelId), eq(models.studioId, o.studioId)));
+    const audience = m ? new Set([...(await modelMemberIds(ctx, m.studioId, m.id)), ...(m.createdBy ? [m.createdBy] : [])]) : new Set<string>();
     await db.delete(outfits).where(eq(outfits.id, o.id));
-    ctx.hub.emit(o.studioId, { type: 'outfit', op: 'delete', id: o.id });
+    ctx.hub.emit(o.studioId, v => (v.role === 'owner' || audience.has(v.userId) ? scoped({ type: 'outfit', op: 'delete', id: o.id, modelId: o.modelId }) : null));
     if (m?.outfitIds.includes(o.id)) {
       const [mm] = await db.update(models).set({ outfitIds: m.outfitIds.filter(x => x !== o.id) }).where(eq(models.id, m.id)).returning();
       emitModel(mm!);
@@ -847,8 +881,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
   app.post<{ Params: { id: string } }>('/v1/outfits/:id/save', async req => {
     // §5: the name chosen in the preview (optional; the set keeps its name without one).
     const b = parse(z.object({ name: OutfitName.optional() }).passthrough(), req.body ?? {});
-    const [o] = await db.select().from(outfits).where(and(eq(outfits.id, req.params.id), eq(outfits.studioId, req.user.studioId)));
-    if (!o) throw notFound('Outfit');
+    const o = await outfitToChange(req.user, req.params.id, true);
     const m = await model(req.user, o.modelId);
     const [u] = await db.update(outfits).set({ state: 'ready', ...(b.name ? { name: b.name } : {}) }).where(eq(outfits.id, o.id)).returning();
     emitOutfit(u!);
@@ -913,15 +946,15 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
   // New Swap (beta): one clip of this studio (the app shows the clip Claude set as New Swap's video).
   app.get('/v1/clips/:id', async req => {
     const [c] = await db.select().from(clips).where(and(eq(clips.id, (req.params as { id: string }).id), eq(clips.studioId, req.user.studioId)));
-    if (!c) throw notFound('Clip');
+    if (!c || !canSeeRow(req.user, c.createdBy)) throw notFound('Clip');
     return clipView(c);
   });
   // New Swap (beta, plans/new-swap.md): a finished take from the Library as a source clip. The video is copied to a clip
   // of its own (streamed through a temp file; deleting the clip never touches the take), then analysed like an upload.
   app.post('/v1/clips/from-take', async req => {
     const b = parse(z.object({ takeId: z.string().max(80) }).strict(), req.body);
-    const [t] = await db.select().from(takes).where(and(eq(takes.id, b.takeId), eq(takes.studioId, req.user.studioId)));
-    if (!t || !t.mediaKey) throw notFound('Take');
+    const t = await visibleTake(ctx, req.user, b.takeId);
+    if (!t.mediaKey) throw notFound('Take');
     const m = (t.media ?? {}) as Record<string, unknown>;
     if (m.kind && m.kind !== 'video' || /\.(jpe?g|png|webp)$/i.test(t.mediaKey)) throw badRequest('That take is a photo · pick a video');
     const obj = await ctx.storage.get(t.mediaKey);
@@ -952,7 +985,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
   });
   app.post<{ Params: { id: string } }>('/v1/uploads/:id/confirm', async req => {
     const [up] = await db.select().from(uploads).where(and(eq(uploads.id, req.params.id), eq(uploads.studioId, req.user.studioId)));
-    if (!up) throw notFound('Upload');
+    if (!up || !canSeeRow(req.user, up.createdBy)) throw notFound('Upload'); // member privacy: only their own uploads
     const head = await ctx.storage.head(up.storageKey);
     if (!head) throw new ApiError(409, 'upload_missing', 'The file has not arrived yet · upload it to the URL first');
     if (up.kind === 'image') {
@@ -1025,13 +1058,14 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
   }
 
   // ------------------------------------------------------------------ jobs and takes
-  app.get('/v1/jobs', async req => ctx.jobs.list(req.user.studioId, req.user));
+  // Member privacy: a member's own jobs; the owner's own by default, everyone's with ?scope=all.
+  app.get('/v1/jobs', async req => ctx.jobs.list(req.user.studioId, req.user, scopeOf(req.user, req.query)));
   // One job; the studio owner also gets `failure` on a failed one (the provider's own words, lib/failure.ts).
   app.get<{ Params: { id: string } }>('/v1/jobs/:id', async req => ctx.jobs.viewOne(req.user, req.params.id));
   app.post('/v1/jobs', async req => ctx.jobs.create(req.user, req.body));
   app.delete<{ Params: { id: string } }>('/v1/jobs/:id', async (req, reply) => {
-    await ctx.jobs.remove(req.user, req.params.id);
-    ctx.hub.emit(req.user.studioId, { type: 'job', op: 'delete', id: req.params.id });
+    const maker = await ctx.jobs.remove(req.user, req.params.id);
+    ctx.hub.emit(req.user.studioId, v => (v.role === 'owner' || v.userId === maker ? scoped({ type: 'job', op: 'delete', id: req.params.id }) : null));
     return reply.status(204).send();
   });
   // "Clear all failed" (owner bug 2026-11-11): hides every failed job for good, like Dismiss on each one.
@@ -1039,16 +1073,19 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
     const only = (req.body as { ids?: unknown } | null)?.ids;
     if (only !== undefined && (!Array.isArray(only) || only.length > 500 || !only.every(x => typeof x === 'string' && x.length <= 80))) throw badRequest('ids: a list of job ids');
     const ids = await ctx.jobs.clearFailed(req.user, only as string[] | undefined);
-    for (const id of ids) ctx.hub.emit(req.user.studioId, { type: 'job', op: 'delete', id });
+    for (const id of ids) ctx.hub.emit(req.user.studioId, { type: 'job', op: 'delete', id }); // hidden, not deleted: the gate finds each one's maker
     return { cleared: ids.length, ids };
   });
   app.post('/v1/queue/run', async req => ctx.jobs.runQueue(req.user));
 
-  app.get('/v1/takes', async req => (await db.select(takeViewCols).from(takes).where(eq(takes.studioId, req.user.studioId)).orderBy(desc(takes.createdAt))).map(t => takeView(t, pub, req.user.id)));
+  // Member privacy: a member's own takes; the owner's own by default ("Mine"), everyone's with ?scope=all ("Everyone").
+  app.get('/v1/takes', async req => {
+    const mine = mineWhere(req.user, takes.userId, scopeOf(req.user, req.query));
+    return (await db.select(takeViewCols).from(takes).where(and(eq(takes.studioId, req.user.studioId), ...(mine ? [mine] : []))).orderBy(desc(takes.createdAt))).map(t => takeView(t, pub, req.user.id));
+  });
   app.patch<{ Params: { id: string } }>('/v1/takes/:id', async req => {
     const b = (req.body ?? {}) as { status?: string };
-    const [t] = await db.select().from(takes).where(and(eq(takes.id, req.params.id), eq(takes.studioId, req.user.studioId)));
-    if (!t) throw notFound('Take');
+    const t = await visibleTake(ctx, req.user, req.params.id);
     if (b.status !== 'test' && b.status !== 'final') throw badRequest('status must be test or final');
     const [u] = await db.update(takes).set({ status: b.status }).where(eq(takes.id, t.id)).returning();
     emitTakes(u!.studioId, [u!]);
@@ -1060,8 +1097,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
     const b = parse(z.object({ size: z.enum(P.UPSCALE_SIZES.map(x => x.id) as [P.UpscaleSize, ...P.UpscaleSize[]]), engineModel: z.string().max(40).optional() }), req.body);
     if (ctx.gpu.mode === 'off') throw gpuOffError(); // Upscale (SeedVR2) runs on our GPU (plans/gpu-off.md)
     if (b.engineModel) await modelChoice(ctx).check(req.user, 'upscale', b.engineModel); // WS13: today only SeedVR2
-    const [t] = await db.select().from(takes).where(and(eq(takes.id, req.params.id), eq(takes.studioId, req.user.studioId)));
-    if (!t) throw notFound('Take');
+    const t = await visibleTake(ctx, req.user, req.params.id);
     if (t.kind !== 'take') throw badRequest('Upscale works on a finished video take');
     const up = ctx.jobs.features().video.addons.find(a => a.id === 'upscale') as { sizes?: { id: string; available: boolean }[] } | undefined;
     const size = up?.sizes?.find(x => x.id === b.size);
@@ -1080,17 +1116,18 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
   });
   app.delete<{ Params: { id: string } }>('/v1/takes/:id', async (req, reply) => {
     const [t] = await db.select({ userId: takes.userId }).from(takes).where(and(eq(takes.id, req.params.id), eq(takes.studioId, req.user.studioId)));
+    if (t && !canSeeRow(req.user, t.userId)) throw notFound('Take'); // someone else's: as if it didn't exist
     if (t) ownerOrCreator(req.user, t.userId, 'take');
     const gone = await db.delete(takes).where(and(eq(takes.id, req.params.id), eq(takes.studioId, req.user.studioId))).returning({ id: takes.id });
-    if (gone.length) ctx.hub.emit(req.user.studioId, { type: 'take', op: 'delete', id: req.params.id });
+    if (gone.length) ctx.hub.emit(req.user.studioId, v => (v.role === 'owner' || v.userId === t?.userId ? scoped({ type: 'take', op: 'delete', id: req.params.id }) : null));
     return reply.status(204).send();
   });
 
   const ImageEngineOverride = z.object({ provider: z.enum(PROVIDERS), model: z.string().optional(), url: z.string().url().optional() });
+  /** An outfit for a shot: one of a model this person sees, else "Outfit not found". */
   const outfitOf = async (u: AuthUser, id?: string) => {
     if (!id) return undefined;
-    const [o] = await db.select().from(outfits).where(and(eq(outfits.id, id), eq(outfits.studioId, u.studioId)));
-    return o;
+    return visibleOutfit(ctx, u, id);
   };
   // An outfit made from a reference photo keeps its own words (a new hairstyle, piercing, make-up) in every shot with it.
   const outfitSpec = (o?: typeof outfits.$inferSelect) => o ? { name: o.name, description: o.description, source: o.mode === 'describe' && !o.angles.some(Boolean) ? 'described' as const : 'reference-set' as const,
@@ -1479,7 +1516,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
     ctx.hub.emit(m.studioId, { type: 'account', op: 'delete', modelId: m.id, platform: platformOf(req.params.platform) });
     return reply.status(204).send();
   });
-  app.get('/v1/posts', async req => { const q = req.query as { state?: string; modelId?: string }; return ctx.posts.list(req.user.studioId, q.state || undefined, q.modelId || undefined); });
+  app.get('/v1/posts', async req => { const q = req.query as { state?: string; modelId?: string }; return ctx.posts.list(req.user.studioId, q.state || undefined, q.modelId || undefined, req.user, scopeOf(req.user, req.query)); });
   app.post('/v1/posts', async req => ctx.posts.create(req.user, req.body));
   app.delete<{ Params: { id: string } }>('/v1/posts/:id', async (req, reply) => { await ctx.posts.remove(req.user, req.params.id); return reply.status(204).send(); });
 
@@ -1518,6 +1555,30 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
   app.get('/v1/members', { config: { owner: true } }, async req => {
     const rows = await db.select().from(users).where(eq(users.studioId, req.user.studioId)).orderBy(users.createdAt);
     return Promise.all(rows.map(u => memberView(req.user.studioId, u.id)));
+  });
+  // The same hand-over from the Members screen: the models this member gets (replaces the list). Owner only.
+  app.put<{ Params: { id: string } }>('/v1/members/:id/models', { config: { owner: true } }, async req => {
+    const b = parse(z.object({ modelIds: z.array(z.string().min(1).max(80)).max(500) }).strict(), req.body);
+    const [u] = await db.select().from(users).where(and(eq(users.id, req.params.id), eq(users.studioId, req.user.studioId)));
+    if (!u) throw notFound('Member');
+    if (u.role !== 'member') throw badRequest('Owners already see every model');
+    const want = [...new Set(b.modelIds)];
+    const found = want.length ? await db.select().from(models).where(and(eq(models.studioId, req.user.studioId), inArray(models.id, want))) : [];
+    const missing = want.filter(id => !found.some(m => m.id === id));
+    if (missing.length) throw badRequest(`modelIds: no model ${missing.slice(0, 3).join(', ')}`);
+    const before = (await db.select({ id: modelMembers.modelId }).from(modelMembers).where(and(eq(modelMembers.userId, u.id), eq(modelMembers.studioId, req.user.studioId)))).map(r => r.id);
+    for (const m of found) if (!before.includes(m.id)) await setModelMembers(ctx, req.user, m.id, [...(await modelMemberIds(ctx, req.user.studioId, m.id)), u.id]);
+    for (const id of before) if (!want.includes(id)) await setModelMembers(ctx, req.user, id, (await modelMemberIds(ctx, req.user.studioId, id)).filter(x => x !== u.id));
+    for (const m of found) if (!before.includes(m.id)) {
+      void ctx.hub.emitTo(u.id, scoped({ type: 'model', model: modelView(m) }));
+      for (const o of await db.select().from(outfits).where(eq(outfits.modelId, m.id))) void ctx.hub.emitTo(u.id, scoped({ type: 'outfit', outfit: outfitView(o) }));
+    }
+    // A model they made themselves stays theirs whatever this list says; only handed-over ones drop.
+    for (const id of before) if (!want.includes(id) && !(await db.select({ id: models.id }).from(models).where(and(eq(models.id, id), eq(models.createdBy, u.id)))).length)
+      void ctx.hub.emitTo(u.id, scoped({ type: 'model', op: 'delete', id, reason: 'unassigned' }));
+    const mv = await memberView(req.user.studioId, u.id);
+    ctx.hub.emitOwners(req.user.studioId, { type: 'member', member: mv });
+    return mv;
   });
   app.patch<{ Params: { id: string } }>('/v1/members/:id', { config: { owner: true } }, async req => {
     const b = parse(z.object({ capPerJob: z.number().nonnegative().max(1000).nullable().optional(), capPerDay: z.number().nonnegative().max(10000).nullable().optional(), disabled: z.boolean().optional() }), req.body);

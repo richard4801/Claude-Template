@@ -139,7 +139,8 @@ describe.skipIf(!hasFfmpeg)('Drafts per job and the takes feed (mock provider, f
 
   it('the feed: newest first; queued, running and failed jobs as one card, each take or photo as its own; filters; member-safe', async () => {
     // A queued job (held, not started) sits at the top.
-    const q = (await owner.req('POST', '/v1/jobs', { modelId: model.id, clipId: 'clip_sample', queue: true, title: 'Queued swap', draft: { tool: 'swap', aspect: '9:16' } })).body;
+    // Member privacy: the member's feed is their own work, so the member queues it.
+    const q = (await member.req('POST', '/v1/jobs', { modelId: model.id, clipId: 'clip_sample', queue: true, title: 'Queued swap', draft: { tool: 'swap', aspect: '9:16' } })).body;
     const f = (await member.req('GET', '/v1/suite/feed')).body;
     expect(f.nextCursor).toBeNull();
     const kinds = f.items.map((x: any) => `${x.kind}:${x.tool}:${x.status}`);
@@ -169,7 +170,7 @@ describe.skipIf(!hasFfmpeg)('Drafts per job and the takes feed (mock provider, f
     expect((await member.req('GET', '/v1/suite/feed?tool=video')).status).toBe(400);
 
     // Hidden (deleted from Queue) jobs drop out with their takes.
-    await owner.req('DELETE', `/v1/jobs/${q.id}`);
+    await member.req('DELETE', `/v1/jobs/${q.id}`);
     expect((await only('status=queued'))).toEqual([]);
   });
 

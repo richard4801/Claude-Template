@@ -1,7 +1,8 @@
 // Saving editor v2 projects with an edited version (plans/api.md "Editor v2" → versions). routes/versions.ts calls
 // checkProject for `edits.version: 2`; v1 lists keep their own rules there.
 import { and, eq, inArray } from 'drizzle-orm';
-import type { Ctx } from '../ctx.js';
+import { canSeeRow } from '../auth/access.js';
+import type { AuthUser, Ctx } from '../ctx.js';
 import { takes, uploads } from '../db/schema.js';
 import { badRequest, notFound } from '../errors.js';
 import { EditProblem, LIMITS, validate, type EditProject } from './model.js';
@@ -35,7 +36,8 @@ export async function lutOfUpload(ctx: Ctx, studioId: string, uploadId: string):
 }
 
 /** The rules of plans/video-editor.md "Editor v2" → Rules, plus: every take/upload asset is this studio's. */
-export async function checkProject(ctx: Ctx, studioId: string, project: unknown, urlTakeId: string | null): Promise<{ durationSec: number }> {
+export async function checkProject(ctx: Ctx, studioId: string, project: unknown, urlTakeId: string | null,
+  /** Member privacy: who saves it (their own takes and uploads only; an owner any of the studio's). */ viewer?: Pick<AuthUser, 'id' | 'role'>): Promise<{ durationSec: number }> {
   if (JSON.stringify(project ?? null).length > LIMITS.maxJsonBytes) throw badRequest(`edits: at most ${LIMITS.maxJsonBytes / 1024} KB`);
   if (!project || typeof project !== 'object' || Array.isArray(project)) throw badRequest('edits: must be an object');
   let r: { durationSec: number };
@@ -48,7 +50,8 @@ export async function checkProject(ctx: Ctx, studioId: string, project: unknown,
   const takeIds = [...new Set(p.assets.filter(a => a.take).map(a => a.take!))];
   const uploadIds = [...new Set(p.assets.filter(a => a.upload).map(a => a.upload!))];
   if (takeIds.length) {
-    const found = await ctx.db.select({ id: takes.id, kind: takes.kind, mediaKey: takes.mediaKey, thumb: takes.thumb }).from(takes).where(and(eq(takes.studioId, studioId), inArray(takes.id, takeIds)));
+    const found = (await ctx.db.select({ id: takes.id, kind: takes.kind, mediaKey: takes.mediaKey, thumb: takes.thumb, userId: takes.userId }).from(takes).where(and(eq(takes.studioId, studioId), inArray(takes.id, takeIds))))
+      .filter(t => !viewer || canSeeRow(viewer, t.userId));
     for (const id of takeIds) if (!found.some(f => f.id === id)) throw notFound(`Take ${id}`);
     p.assets.forEach((a, i) => {
       if (!a.take) return;
@@ -66,7 +69,8 @@ export async function checkProject(ctx: Ctx, studioId: string, project: unknown,
     if (!hit || (a.kind === 'image' ? hit.pack.kind !== 'stickers' : hit.pack.kind !== 'sfx')) throw badRequest(`edits.assets.${i}: unknown content`);
   });
   if (uploadIds.length) {
-    const found = await ctx.db.select({ id: uploads.id, contentType: uploads.contentType }).from(uploads).where(and(eq(uploads.studioId, studioId), inArray(uploads.id, uploadIds)));
+    const found = (await ctx.db.select({ id: uploads.id, contentType: uploads.contentType, createdBy: uploads.createdBy }).from(uploads).where(and(eq(uploads.studioId, studioId), inArray(uploads.id, uploadIds))))
+      .filter(x => !viewer || canSeeRow(viewer, x.createdBy));
     for (const id of uploadIds) if (!found.some(f => f.id === id)) throw notFound(`Upload ${id}`);
     p.assets.forEach((a, i) => {
       if (!a.upload) return;

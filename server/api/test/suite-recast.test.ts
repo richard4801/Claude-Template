@@ -117,7 +117,7 @@ describe.skipIf(!hasFfmpeg)('Recast · API on the mock provider', () => {
     execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=180x320:rate=24', '-f', 'lavfi', '-i', 'sine=frequency=330', '-t', '6', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', f]);
     const [o] = await a.ctx.db.execute((await import('drizzle-orm')).sql`select studio_id from users where id = ${owner.id}`).then((r: any) => r.rows ?? r);
     await putObject(a.ctx, { key: 'clips/two.mp4', body: fs.readFileSync(f), studioId: o.studio_id, kind: 'clip', contentType: 'video/mp4' });
-    await a.ctx.db.insert(clips).values({ id: 'c_two', studioId: o.studio_id, name: 'two people', durationSec: 6, width: 180, height: 320, fps: 24, meta: { talking: true }, checks: [], storageKey: 'clips/two.mp4', createdAt: Date.now() });
+    await a.ctx.db.insert(clips).values({ id: 'c_two', studioId: o.studio_id, name: 'two people', durationSec: 6, width: 180, height: 320, fps: 24, meta: { talking: true }, checks: [], storageKey: 'clips/two.mp4', createdBy: mem.id /* the member's clip (member privacy); the owner sees it too */, createdAt: Date.now() });
   });
   afterAll(async () => { await a?.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   const done = (id: string) => until(async () => { const j = (await owner.req('GET', `/v1/suite/shots/${id}`)).body.job; return j?.state === 'done' || j?.state === 'failed' ? j : null; }, 20_000);
@@ -164,7 +164,7 @@ describe.skipIf(!hasFfmpeg)('Recast · API on the mock provider', () => {
     const r = (await owner.req('POST', '/v1/suite/shots', { mode: 'recast', clipId: 'c_two', engineModel: 'kling-v4', resolution: '720p', cast: [{ characterId: mia.id }] })).body;
     const j = await done(r.id);
     expect(j.state).toBe('done');
-    const take = (await owner.req('GET', '/v1/takes')).body.find((t: any) => t.jobId === r.id);
+    const take = (await owner.req('GET', '/v1/takes?scope=all')).body.find((t: any) => t.jobId === r.id);
     expect(take.videoUrl).toBeTruthy();
   });
 

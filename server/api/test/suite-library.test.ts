@@ -24,7 +24,7 @@ describe.skipIf(!hasFfmpeg)('Library collections and the Suite queue (mock provi
   });
   afterAll(async () => { await a?.close(); });
 
-  it('collections: make, fill, rename, list in the feed; the studio sees them, only the maker or the owner changes them', async () => {
+  it('collections: make, fill, rename, list in the feed; the maker and the owner see and change them (member privacy)', async () => {
     expect(takeIds).toHaveLength(3);
     const c = await member.req('POST', '/v1/library/collections', { name: '  Summer drop  ', takeIds: [takeIds[0]] });
     expect(c.status, JSON.stringify(c.body)).toBe(200);
@@ -34,14 +34,15 @@ describe.skipIf(!hasFfmpeg)('Library collections and the Suite queue (mock provi
     const add = (await member.req('POST', `/v1/library/collections/${id}/items`, { takeIds: [takeIds[1], takeIds[2], takeIds[1]] })).body;
     expect(add.count).toBe(3);
     expect((await member.req('POST', `/v1/library/collections/${id}/items`, { takeIds: [takeIds[0]] })).body.count).toBe(3); // once each
-    // Everyone in the studio sees it; another member can't change it, the owner can.
-    const seen = (await other.req('GET', '/v1/library/collections')).body;
-    expect(seen.find((x: any) => x.id === id)).toMatchObject({ name: 'Summer drop', mine: false, canEdit: false, count: 3 });
-    expect((await other.req('PATCH', `/v1/library/collections/${id}`, { name: 'Mine now' })).body.code).toBe('not_yours');
-    expect((await other.req('POST', `/v1/library/collections/${id}/items/remove`, { takeIds: [takeIds[0]] })).status).toBe(403);
+    // Member privacy: the owner sees it and can change it; another member doesn't see it at all (404).
+    const seen = (await owner.req('GET', '/v1/library/collections')).body;
+    expect(seen.find((x: any) => x.id === id)).toMatchObject({ name: 'Summer drop', mine: false, canEdit: true, count: 3 });
+    expect((await other.req('GET', '/v1/library/collections')).body.some((x: any) => x.id === id)).toBe(false);
+    expect((await other.req('PATCH', `/v1/library/collections/${id}`, { name: 'Mine now' })).status).toBe(404);
+    expect((await other.req('POST', `/v1/library/collections/${id}/items/remove`, { takeIds: [takeIds[0]] })).status).toBe(404);
     expect((await owner.req('PATCH', `/v1/library/collections/${id}`, { name: 'Summer drop · final' })).body.name).toBe('Summer drop · final');
-    // The feed lists only the collection's takes and photos, nothing pending.
-    const f = (await other.req('GET', `/v1/suite/feed?collection=${id}`)).body;
+    // The feed lists only the collection's takes and photos, nothing pending (the owner sees every item in it).
+    const f = (await owner.req('GET', `/v1/suite/feed?collection=${id}`)).body;
     expect(f.items.map((x: any) => x.id).sort()).toEqual([...takeIds].sort());
     expect(f.queued).toBeUndefined();
     const left = (await member.req('POST', `/v1/library/collections/${id}/items/remove`, { takeIds: [takeIds[0]] })).body;
@@ -76,7 +77,7 @@ describe.skipIf(!hasFfmpeg)('Library collections and the Suite queue (mock provi
     expect(f.queued.map((x: any) => x.id)).toEqual([q.body.id]);
     expect((await member.req('GET', `/v1/suite/feed?cursor=${encodeURIComponent(f.nextCursor ?? 'x')}`)).body.queued).toBeUndefined();
     expect((await other.req('GET', '/v1/suite/feed')).body.queued).toEqual([]);
-    expect((await owner.req('GET', '/v1/suite/queue')).body.map((x: any) => x.id)).toEqual([q.body.id]);
+    expect((await owner.req('GET', '/v1/suite/queue?scope=all')).body.map((x: any) => x.id)).toEqual([q.body.id]);
     expect((await other.req('POST', `/v1/suite/queue/${q.body.id}/estimate`, {})).status).toBe(404);
     // Run: today's price first, then confirm; the queued entry becomes an ordinary job.
     const e = (await member.req('POST', `/v1/suite/queue/${q.body.id}/estimate`, {})).body;
