@@ -91,6 +91,9 @@ struct ProvidersSettings: View {
             .frame(maxWidth: 360)
             .padding(.bottom, Space.s2)
             .accessibilityLabel("Search models")
+            Text("Turn on Use for Swap to pick a model in Swap. It takes your clip and her photos.")
+                .scaled(t.scale.caption, t.roles.ink2)
+                .padding(.bottom, Space.s2)
             let shown = s.filter == "on" ? s.catalog.filter { store.customModel(for: $0)?.enabled == true } : s.catalog
             if s.loadingModels && s.catalog.isEmpty {
                 SkeletonRows(count: 4, thumb: false)
@@ -107,17 +110,33 @@ struct ProvidersSettings: View {
         let on = c?.enabled == true
         let name = c?.displayName ?? m.name
         return HStack(spacing: Space.s3) {
+            // Ready as added (a model that needs a source video is ready once Use for Swap is on), else as listed.
+            let ready = c.map { $0.status == "ready" } ?? m.ready
             RSwitch(label: "Use \(name)", isOn: Binding(get: { on }, set: { store.setProviderModel(m, on: $0) }))
-                .disabled(!m.ready && !on)
+                .disabled(!ready && !on)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: Space.s2) {
                     Text(name).scaled(t.scale.body, t.roles.ink).lineLimit(1)
                     if let k = m.kind { KindTag(text: k == "image" ? "Image" : "Video") }
+                    // Not simply available (e.g. needs the provider's sales access): said quietly; it can still be added.
+                    if let badge = m.availabilityBadge { KindTag(text: badge).help(badge) }
                 }
                 Text(m.ready ? (name == m.name ? m.ref : "\(m.name), \(m.ref)") : "Needs a setting MUSE can't fill in yet: \(m.missing.joined(separator: ", "))")
                     .scaled(t.scale.caption, m.ready ? t.roles.ink2 : t.roles.caution).lineLimit(1)
+                // An added model that can't be used for Swap says why (no switch).
+                if let c, let fit = c.swap, !fit.capable, let why = fit.why {
+                    Text("Not for Swap: \(why)").scaled(t.scale.caption, t.roles.ink2).lineLimit(1).help(why)
+                }
             }
             Spacer(minLength: Space.s3)
+            // Use for Swap: on an added model that can edit a clip with her photos.
+            if let c, c.swap?.capable == true {
+                HStack(spacing: Space.s2) {
+                    Text("Use for Swap").scaled(t.scale.caption, t.roles.ink2).fixedSize()
+                    RSwitch(label: "Use \(name) for Swap", isOn: Binding(get: { c.swapOn }, set: { store.setProviderSwap(m, on: $0) }))
+                }
+                .help("Lets you pick \(name) in Swap. It takes your clip and her photos.")
+            }
             Text(ProviderText.price(c?.price ?? m.price)).monospacedDigit().scaled(t.scale.caption, t.roles.ink2)
             RButton("Rename", kind: .plain, small: true) {
                 newName = name
