@@ -22,7 +22,7 @@ export type RefStyle = 'angle' /* <Image 1>, <Video 1> */ | 'at' /* @image_1, @v
 /** Which camera wording template the compiler uses (prompt library keys suite.camera.format.*). */
 export type CameraVocab = 'kling' | 'seedance' | 'h3' | 'veo' | 'wan' | 'ltx' | 'generic';
 /** Which input mapper builds the provider input (suite/inputs.ts). */
-export type Adapter = 'minimax-h3' | 'kling-v4' | 'kling-v3-omni' | 'seedance' | 'veo' | 'wan-2.7' | 'ltx-2.3' | 'fal-h3-3d' | 'fal-h3-recast' | 'kling-o1' | 'wan-animate' | 'hf-h3' | 'hf-genjutsu' | 'hf-wan3' | 'hf-seedance' | 'hf-kling-o3' | 'hf-kling-v3' | 'hf-wan-2.7' | 'hf-magi' | 'hf-kling-mc' | 'wan-2.7-edit' | 'mock' | 'byo';
+export type Adapter = 'minimax-h3' | 'kling-v4' | 'kling-v3-omni' | 'seedance' | 'veo' | 'wan-2.7' | 'ltx-2.3' | 'fal-h3-3d' | 'fal-h3-recast' | 'kling-o1' | 'wan-animate' | 'hf-h3' | 'hf-genjutsu' | 'hf-wan3' | 'hf-seedance' | 'hf-kling-o3' | 'hf-kling-v3' | 'hf-wan-2.7' | 'hf-magi' | 'wan-2.7-edit' | 'mock' | 'byo';
 
 export type Resolution = { id: string; label: string; shortSide: number; perSec: number; perSecWithVideo?: number; audioPerSec?: number };
 
@@ -87,6 +87,12 @@ export type ModelSpec = {
    * (owner 2026-11-12: Wan 3.0 has no published rate). `perSec` is 0 there and never shown as a price.
    */
   livePrice?: boolean;
+  /**
+   * Swap by reference (owner 2026-11-28, MAGI-2): a shot model that is also made for Swap: the source clip goes as its
+   * reference video and her pictures as reference images (New Swap's reference route, the shared suite.remix prompt:
+   * same motion, her look). Listed for the swap purpose as made for it, not adapted.
+   */
+  motionSwap?: boolean;
   /** Bring your own provider (WS5): an owner-added model, run with the studio's own provider key (byo/service.ts). */
   byo?: ByoSpec;
 };
@@ -282,29 +288,16 @@ export const MODELS: ModelSpec[] = [
   // accepted (additionalProperties false). 25 fps. $0.08/s flat at 1080p (dash.higgsfield.ai pricing); quoted live, the
   // known rate is used when the quote doesn't come back. Higgsfield lists it "contact_sales": a refusal at start is said
   // plainly (providers.ts MAGI_NO_ACCESS), with no fallback (no `family`) and nothing charged.
-  { id: 'magi-2', name: 'MAGI-2', provider: 'higgsfield', livePrice: true,
+  // Swap (motionSwap): New Swap's reference route: the source clip as video_urls[0], her pictures as image_urls, the
+  // shared suite.remix prompt; the take is the clip's length (4–30 s), $0.08/s.
+  { id: 'magi-2', name: 'MAGI-2', provider: 'higgsfield', livePrice: true, motionSwap: true,
     ref: { t2v: 'sand/magi-2/text-to-video', i2v: 'sand/magi-2/image-to-video', ref2v: 'sand/magi-2/reference-to-video' }, adapter: 'hf-magi',
     modes: { text: true, image: true, reference: true }, frames: { start: true, end: true, middle: 0, withRefs: false, endNeedsStart: true },
     refs: { images: 10, videos: 5, audios: 5 }, duration: { min: 4, max: 30 },
     resolutions: [R('1080p', '1080p', 1080, 0.08)], aspectRatios: ['9:16', '16:9', '1:1', '4:3', '3:4', '21:9'], fps: [25],
     audio: 'flag', negativePrompt: false, seed: true, camera: { vocab: 'generic', refStyle: 'photo', referenceVideo: true }, lora: false, promptMax: 15000,
     licence: hosted('MAGI-2 via Higgsfield (hosted)'), status: 'preview',
-    notes: 'Text, image (start and end frame) or references (≤ 10 pictures, ≤ 5 videos, ≤ 5 audio); 4–30 s; 1080p, 25 fps; $0.08/s. Video references guide motion; motion transfer is not a documented feature — testing. Listed “contact sales” on Higgsfield: may be refused on our account.' },
-  // ---------------------------------------------------------------- Kling 3.0 Motion Control on Higgsfield (New Swap only)
-  // docs.higgsfield.ai/docs/models/kling-3-motion-control/{std,pro} (catalog.json): image_url (the character, ≤ 10 MB,
-  // 300+ px a side), video_url (the motion, 3–30 s; the output follows its length: no duration field), prompt (optional),
-  // keep_original_sound "yes" | "no" (default yes), character_orientation "image" | "video" (default video). std and pro
-  // are separate endpoints (720p "Standard" / 1080p "Pro"): $0.092 / $0.1189 per output second.
-  { id: 'kling-v3-mc', name: 'Kling 3.0 Motion Control', provider: 'higgsfield', ref: 'kling-video/v3/motion-control/pro', adapter: 'hf-kling-mc',
-    refByResolution: { '720p': { ref2v: 'kling-video/v3/motion-control/std' }, '1080p': { ref2v: 'kling-video/v3/motion-control/pro' } },
-    edit: { sourceSeconds: [3, 30], maxImages: 1, keepsAudio: true, tested: false, defaultResolution: '720p', needsCharacter: true,
-      does: { background: 'prompt', outfit: 'prompt', character: 'yes', look: 'prompt', face: 'no' } },
-    modes: { text: false, image: false, reference: false }, frames: { start: false, end: false, middle: 0, withRefs: false },
-    refs: { images: 1, videos: 1, audios: 0, videoSecondsMin: 3, videoSecondsMax: 30 }, duration: { min: 3, max: 30 },
-    resolutions: [R('720p', '720p · standard', 720, 0.092), R('1080p', '1080p · pro', 1080, 0.1189)], aspectRatios: ['9:16', '16:9', '1:1'],
-    audio: 'none', negativePrompt: false, seed: false, camera: { vocab: 'kling', refStyle: 'none', referenceVideo: false }, lora: false, promptMax: 2500,
-    licence: hosted('Kling via Higgsfield (hosted)'), status: 'active',
-    notes: 'Motion control: one character picture moves like the clip (3–30 s; the take is as long as the clip). Keeps the clip’s sound. Standard 720p $0.092/s, Pro 1080p $0.1189/s.' },
+    notes: 'Text, image (start and end frame) or references (≤ 10 pictures, ≤ 5 videos, ≤ 5 audio); 4–30 s; 1080p, 25 fps; $0.08/s. Swap: the clip as its reference video. Video references guide motion; motion transfer is not a documented feature — testing. Listed “contact sales” on Higgsfield: may be refused on our account.' },
   // ---------------------------------------------------------------- Higgsfield Genjutsu motion transfer (swap only)
   // docs.higgsfield.ai/docs/models/genjutsu/motion-transfer (read 2026-11-11): video_url (≥ 4 s, cut to 30 s), image_urls
   // 1–8, prompt (optional), resolution 480p | 720p | 1080p. Billed per source second rounded up: $0.154 / $0.3446 /

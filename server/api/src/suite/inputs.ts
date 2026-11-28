@@ -141,12 +141,6 @@ export function buildInput(m: ModelSpec, p: ShotPlan, u: MediaUrls): Record<stri
       }
       break;
     }
-    case 'hf-kling-mc': { // Kling 3.0 Motion Control: the character picture moves like the clip; no duration (the clip's length)
-      const o: Record<string, unknown> = { image_url: u.refs[0], video_url: u.videos[0],
-        keep_original_sound: (p.remix?.keepAudio ?? p.recast?.keepAudio ?? true) ? 'yes' : 'no', character_orientation: 'video' };
-      if (p.prompt.trim()) o.prompt = p.prompt.replace(/<Image (\d+)>/g, 'image $1').replace(/<Video 1>/g, 'the source video').slice(0, 2500);
-      return o;
-    }
     case 'hf-genjutsu': // docs.higgsfield.ai genjutsu motion-transfer: video_url, image_urls 1–8, prompt in plain words ("image 1")
       return { video_url: u.videos[0], image_urls: u.refs.slice(0, 8), resolution: p.resolution,
         ...(p.prompt.trim() ? { prompt: p.prompt.replace(/<Image (\d+)>/g, 'image $1').replace(/<Video 1>/g, 'the source video').slice(0, 10000) } : {}) };

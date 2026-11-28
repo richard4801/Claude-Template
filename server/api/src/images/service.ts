@@ -21,7 +21,6 @@ import { clampIdentityRefs, IDENTITY_REFS_DEFAULT, type IdentityRef } from './id
 import { applySent, guidesOf, roleOfGuides, whyOf, type Resolved, type SentImage, type SentRole } from './sent.js';
 import { exactOne } from '../replicate/prices.js';
 import type { StepOverrides } from './steps.js';
-import { HiggsfieldImageEngine, hfImageModel, hfImagePrice, isHfImageModel } from './higgsfield.js';
 
 /** An outside provider's reference: sent as stored up to this size (Seedream, for one, refuses images over 10 MB). */
 const PROVIDER_REF_MAX_BYTES = 8 * 1024 * 1024;
@@ -74,7 +73,6 @@ export const PROVIDERS = ['simulated', 'fal', 'custom-http', 'replicate'] as con
 const MODEL_LABELS: Record<string, string> = {
   'black-forest-labs/flux-2-pro': 'FLUX.2 [pro]', 'black-forest-labs/flux-2-dev': 'FLUX.2 [dev]', 'black-forest-labs/flux-2-flex': 'FLUX.2 [flex]',
   'black-forest-labs/flux-2-max': 'FLUX.2 [max]', 'qwen/qwen-image-edit-2511': 'Qwen edit', 'qwen/qwen-image-edit-plus': 'Qwen edit',
-  'higgsfield/soul-2': 'Soul 2',
 };
 export const modelLabel = (id: string) => MODEL_LABELS[id] ?? id.split('/').pop() ?? id;
 
@@ -94,8 +92,6 @@ export class ImageService {
       }),
       // WS5: an owner-added image model, run with the studio's own provider key (byo/service.ts).
       byo: { provider: 'byo', generate: (req, sel) => ctx.suite.byo.image.generate(req, sel) },
-      // Soul 2 on Higgsfield (the server's key): picked as an image model ("higgsfield/soul-2") for any image purpose.
-      higgsfield: new HiggsfieldImageEngine(() => ({ credentials: ctx.config.HF_CREDENTIALS, base: ctx.config.HIGGSFIELD_API_URL, timeoutMs: ctx.config.IMAGE_TIMEOUT_SEC * 1000 }), fetchFn),
     };
   }
   /** Shrunk references already in storage: storage key → megapixels. */
@@ -139,7 +135,6 @@ export class ImageService {
     const sel = await this.selection(studioId, override, models);
     const max = this.ctx.config.REPLICATE_IMAGE_MAX_INPUTS;
     if (sel.provider === 'byo') return { capacity: await this.ctx.suite.byo.photoCapacity(studioId, sel.model), sheet: false }; // WS5
-    if (sel.provider === 'higgsfield') return { capacity: max, sheet: true }; // Soul 2 takes one picture: several go as one sheet
     if (sel.provider !== 'replicate' || this.ctx.imageModels.isRecipe('shot', sel.model) || !this.toolsLive) return { capacity: max, sheet: false };
     try {
       const m = mapModel(await this.ctx.imageModels.info(sel.model), 'shot').mapping;
@@ -154,8 +149,6 @@ export class ImageService {
   async shotShape(studioId: string, override?: Partial<EngineSelection> | null, models?: StepOverrides | null): Promise<{ model: string; name: string; aspects: string[] | null; needsImage: boolean }> {
     const sel = await this.selection(studioId, override, models);
     if (sel.provider === 'byo') return { model: sel.model, ...(await this.ctx.suite.byo.photoShape(studioId, sel.model)) };
-    const hm = sel.provider === 'higgsfield' ? hfImageModel(sel.model) : undefined;
-    if (hm) return { model: sel.model, name: hm.name, aspects: hm.aspects, needsImage: false };
     if (sel.provider !== 'replicate') return { model: sel.model, name: sel.provider === 'simulated' ? 'Simulated' : sel.provider === 'fal' ? sel.model : 'Custom', aspects: null, needsImage: false };
     const name = modelLabel(sel.model);
     if (this.ctx.imageModels.isRecipe('shot', sel.model) || !this.toolsLive) return { model: sel.model, name, aspects: RATIOS.map(r => r[0]), needsImage: false };
@@ -191,9 +184,7 @@ export class ImageService {
     const sel = await this.selection(studioId, override, models);
     const n = plan.images.length;
     const sheet = inputs.sheet && n > 1;
-    const hm = sel.provider === 'higgsfield' ? hfImageModel(sel.model) : undefined;
     const perShot = sel.provider === 'byo' ? await this.ctx.suite.byo.photoPerShot(studioId, sel.model) // WS5: its per-run price × markup
-      : hm ? hfImagePrice(hm, { outMp }) // Soul 2: its flat price per image (720p / 1080p)
       : sel.provider !== 'replicate' || this.ctx.imageModels.isRecipe('shot', sel.model) ? P.newShotEstimateImages(this.photoPrices(), outMp, n)
       : await this.ctx.imageModels.estimate(sel.model, { outMp, inMp: this.inputMp(n, sheet) });
     return { ...plan, perShot, sheet, panels, persons, sentImages: view };
@@ -201,8 +192,6 @@ export class ImageService {
   /** Estimate of one edit on the studio's edit model. */
   async editCost(studioId: string, models?: StepOverrides | null) {
     const sel = await this.selection(studioId, null, models);
-    const hm = sel.provider === 'higgsfield' ? hfImageModel(sel.model) : undefined;
-    if (hm) return hfImagePrice(hm, { outMp: 1, edit: true }); // Soul 2 edits on its image-to-image
     const em = sel.editModel ?? this.ctx.config.REPLICATE_IMAGE_EDIT_MODEL;
     if (sel.provider !== 'replicate' || this.ctx.imageModels.isRecipe('edit', em)) return this.photoPrices().perEdit;
     return this.ctx.imageModels.estimate(em, { outMp: 1, inMp: P.PHOTO_REF_MP * 2 });
@@ -212,7 +201,6 @@ export class ImageService {
 
   /** "FLUX.2 [pro] · Replicate", "Simulated", the fal model id, "Custom" (owner Settings → Engines only). */
   label(sel: EngineSelection) {
-    if (sel.provider === 'higgsfield') return `${modelLabel(sel.model)} · Higgsfield`;
     return sel.provider === 'replicate' ? `${modelLabel(sel.model)} · Replicate` : sel.provider === 'simulated' ? 'Simulated' : sel.provider === 'fal' ? sel.model : 'Custom';
   }
   /** A shot's engineLabel: always "" since 2026-11-04 (the engine is never shown on a photo). */
@@ -226,8 +214,6 @@ export class ImageService {
     // A custom image model chosen for this run (Outfits, Character photos, Background plates) runs on the byo engine.
     if (!override?.provider && models?.shot?.startsWith('c_')) return { provider: 'byo', model: models.shot };
     const shot = models?.shot ?? im.shot?.model, edit = models?.edit ?? im.edit?.model;
-    // Soul 2 (a Higgsfield image model) chosen for this run or as the studio's photo model runs on the Higgsfield engine.
-    if (!override?.provider && isHfImageModel(shot)) return { provider: 'higgsfield', model: shot! };
     const base = stored ? (stored.provider === 'replicate' ? this.replicateSelection(shot ?? stored.model, edit) : stored)
       : this.ctx.config.IMAGE_PROVIDER === 'replicate' ? this.replicateSelection(shot, edit) : this.defaultSelection();
     if (!override?.provider) return base;
@@ -237,7 +223,7 @@ export class ImageService {
   }
 
   available() {
-    return { simulated: true, fal: !!this.ctx.config.FAL_KEY, 'custom-http': true, replicate: this.ctx.replicate.configured, byo: this.ctx.suite.byo.ready, higgsfield: !!this.ctx.config.HF_CREDENTIALS };
+    return { simulated: true, fal: !!this.ctx.config.FAL_KEY, 'custom-http': true, replicate: this.ctx.replicate.configured, byo: this.ctx.suite.byo.ready };
   }
 
   /** The bytes of an image ref: from our storage (bundled stills copied in first) or its own https URL. */
@@ -427,15 +413,6 @@ export class ImageService {
           const edit = await this.replicateRef(o.editOf, o.studioId).catch(() => null);
           if (edit) req.editOf = edit.url;
         }
-      } else if (sel.provider === 'higgsfield') {
-        // Soul 2 takes one picture: the photo being edited, else the references (several as one labelled sheet).
-        const rest = (o.refs ?? []).filter(Boolean) as ImageRef[];
-        if (o.editOf) { const e = await this.providerRef(o.editOf, o.studioId).catch(() => this.loadableUrl(o.editOf)); if (e) req.editOf = e; }
-        else if (rest.length > 1 && !o.req.referenceImages?.length) {
-          const refs = rest.slice(0, o.maxImages ?? rest.length);
-          const built = await this.referenceSheet(refs, refs.map((_, i) => o.panels?.[i] ?? { label: i === 0 ? 'face' : '', role: 'person' as const }), o.studioId).catch(() => null);
-          if (built) { req.referenceImages = [built.url]; req.prompt = [collageLine(built.panels, await this.ctx.prompts.texts(o.studioId)), req.prompt].filter(x => x?.trim()).join('\n'); }
-        } else req.referenceImages = (await Promise.all(rest.slice(0, 1).map(r => this.providerRef(r, o.studioId).catch(() => this.loadableUrl(r))))).filter(Boolean) as string[];
       } else if (sel.provider === 'byo') req.referenceImages = (await Promise.all(list.map(r => this.providerRef(r, o.studioId).catch(() => this.loadableUrl(r))))).filter(Boolean) as string[];
       else req.referenceImages = (await Promise.all(list.map(r => this.loadableUrl(r)))).filter(Boolean) as string[];
     }
@@ -443,7 +420,6 @@ export class ImageService {
     const edit = !!o.editOf && sel.provider === 'replicate';
     /** Cost of one image: Replicate's billing info (exact), the engine's own figure, or (simulated) the estimate. */
     const costOf = (img: EngineImage, outMp?: number) => {
-      if (img.usd != null) return img.usd; // the engine's own price (Higgsfield)
       if (img.bill) return P.photoPredictionCost(prices, img.bill.kind, { inMp: img.bill.inMp, outMp: outMp ?? img.bill.outMp, outputs: 1 }, img.bill.metrics);
       if (sel.provider === 'simulated') {
         if (o.editOf) return prices.perEdit;
