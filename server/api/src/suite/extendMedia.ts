@@ -15,18 +15,24 @@ function run(bin: string, args: string[], timeoutMs = 10 * 60_000): Promise<stri
 
 const ENC = () => ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-threads', encThreads(2)];
 const AENC = ['-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2'];
+/**
+ * The source's own frame timing. Without it the MP4 muxer forces constant frame rate: a phone's variable-rate clip
+ * (e.g. ~20 real fps tagged 24–30) got duplicate frames padded in, which a model that follows its source video copies
+ * into the result (owner 2026-12-08, HappyWan Motion Control: every 4th frame doubled, the last ones frozen).
+ */
+const KEEP_TIMING = ['-fps_mode', 'passthrough'];
 
 /** `seconds` from the end (`from: "end"`) or the start of `src`. */
 export async function segment(ffmpeg: string, src: string, out: string, seconds: number, from: 'start' | 'end', info: MediaInfo) {
   const s = Math.max(0.1, Math.min(seconds, info.duration));
   const seek = from === 'end' ? ['-ss', Math.max(0, info.duration - s).toFixed(3)] : [];
-  await run(ffmpeg, ['-y', ...seek, '-i', src, '-t', s.toFixed(3), ...ENC(), ...(info.audioCodec ? AENC : ['-an']), '-movflags', '+faststart', out]);
+  await run(ffmpeg, ['-y', ...seek, '-i', src, '-t', s.toFixed(3), ...ENC(), ...KEEP_TIMING, ...(info.audioCodec ? AENC : ['-an']), '-movflags', '+faststart', out]);
 }
 
 /** New Swap's trimmer: `from`–`to` seconds of `src` (re-encoded so the cut lands on the exact time). */
 export async function cutRange(ffmpeg: string, src: string, out: string, from: number, to: number, info: MediaInfo) {
   const a = Math.max(0, Math.min(from, info.duration)), d = Math.max(0.1, Math.min(to, info.duration) - a);
-  await run(ffmpeg, ['-y', '-ss', a.toFixed(3), '-i', src, '-t', d.toFixed(3), ...ENC(), ...(info.audioCodec ? AENC : ['-an']), '-movflags', '+faststart', out]);
+  await run(ffmpeg, ['-y', '-ss', a.toFixed(3), '-i', src, '-t', d.toFixed(3), ...ENC(), ...KEEP_TIMING, ...(info.audioCodec ? AENC : ['-an']), '-movflags', '+faststart', out]);
 }
 
 /**
@@ -51,7 +57,7 @@ export async function upscaleTo(ffmpeg: string, src: string, out: string, info: 
   if (!size) return false;
   // Sized from the frame ffmpeg actually decodes (after a phone's rotation flag is applied), so a rotated clip isn't squashed.
   const s = Math.min(size.width, size.height);
-  await run(ffmpeg, ['-y', '-i', src, '-vf', `scale='if(lt(iw,ih),${s},-2)':'if(lt(iw,ih),-2,${s})':flags=lanczos,setsar=1`, ...ENC(),
+  await run(ffmpeg, ['-y', '-i', src, '-vf', `scale='if(lt(iw,ih),${s},-2)':'if(lt(iw,ih),-2,${s})':flags=lanczos,setsar=1`, ...ENC(), ...KEEP_TIMING,
     ...(info.audioCodec ? ['-c:a', 'copy'] : ['-an']), '-movflags', '+faststart', out]);
   return true;
 }
