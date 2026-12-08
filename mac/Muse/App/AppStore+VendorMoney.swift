@@ -32,6 +32,12 @@ extension AppStore {
         }
     }
 
+    /// The owner's view of GET /v1/balances (nil for a member or before it loads).
+    var ownerBalances: OwnerBalances? {
+        if case .owner(let o)? = balancesView { return o }
+        return nil
+    }
+
     /// A member's spendable total (vendor credit only; unassigned isn't spendable), from GET /v1/balances.
     var memberTotalUsd: Double? {
         if case .member(let m)? = balancesView { return VendorText.spendable(m) }

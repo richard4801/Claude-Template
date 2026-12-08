@@ -195,8 +195,10 @@ private struct BalanceHistoryList: View {
                 ForEach(items) { h in
                     HStack(spacing: Space.s4) {
                         Text(Self.date(h.at)).monospacedDigit().scaled(t.scale.caption, t.roles.ink2).frame(width: 90, alignment: .leading)
-                        Text(h.name).scaled(t.scale.body, t.roles.ink).lineLimit(1).frame(width: 110, alignment: .leading)
-                        Text(h.note ?? h.kind.capitalized).scaled(t.scale.body, t.roles.ink2).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                        // Unassigned credit came from the studio (coordinator review, bundle 50).
+                        Text(h.vendor == nil ? "Studio" : h.name).scaled(t.scale.body, t.roles.ink).lineLimit(1).frame(width: 110, alignment: .leading)
+                        Text(h.vendor == nil ? "Unassigned credit" : (h.note ?? h.kind.capitalized)).scaled(t.scale.body, t.roles.ink2).lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         if h.estimated { Text("Estimated").scaled(t.scale.caption, t.roles.ink2) }
                         Text((h.usd > 0 ? "+" : "") + Pricing.money(h.usd).replacingOccurrences(of: "$-", with: "−$"))
                             .monospacedDigit().scaled(t.scale.body, h.usd > 0 ? t.roles.positive : t.roles.ink)

@@ -82,7 +82,8 @@ struct MemberVendorCredit: View {
                 }
             }
             .padding(Space.s4)
-            .frame(width: 460)
+            .frame(maxWidth: 560, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .onAppear { if let first = m.vendors.first { vendor = first.vendor } }
         }
     }
