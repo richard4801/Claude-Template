@@ -26,7 +26,7 @@ struct PlainFigure: View {
 }
 
 /// A row of plain figures, grouped by space.
-private struct FigureRow: View {
+struct FigureRow: View {
     var figures: [(String, String, String?)]
 
     var body: some View {
@@ -77,7 +77,7 @@ private struct LedgerRow: View {
 }
 
 /// A "$ 20.00" amount field with the role chrome.
-private struct DollarField: View {
+struct DollarField: View {
     @Environment(\.theme) private var t
     var placeholder: String
     @Binding var text: String
@@ -346,6 +346,7 @@ struct MemberRow: View {
     @State private var backOpen = false
     @State private var capOpen = false
     @State private var assignOpen = false
+    @State private var vendorsOpen = false
     @State private var hover = false
 
     var body: some View {
@@ -377,6 +378,14 @@ struct MemberRow: View {
                             .overlay(RoundedRectangle(cornerRadius: t.radii.container).stroke(t.roles.hairline))
                             .padding(.top, Space.s2)
                     }
+                    // Review mode: the per-vendor credit sheet drawn in place (it's a popover in the app).
+                    if SnapshotRunner.dir != nil && SnapshotRunner.state.overlay == "member_vendors"
+                        && store.members.first(where: { !$0.isOwner })?.id == m.id {
+                        MemberVendorCredit(memberId: m.id) {}
+                            .background(RoundedRectangle(cornerRadius: t.radii.container).fill(t.roles.raised))
+                            .overlay(RoundedRectangle(cornerRadius: t.radii.container).stroke(t.roles.hairline))
+                            .padding(.top, Space.s2)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -384,6 +393,15 @@ struct MemberRow: View {
                 Text(m.isOwner ? "—" : Pricing.money(m.usd)).monospacedDigit().scaled(t.scale.body, t.roles.ink)
                 if !m.isOwner && m.heldTokens > 0 {
                     Text("\(Pricing.money(Double(m.heldTokens) * store.balance.tokenUsd)) held").monospacedDigit().scaled(t.scale.caption, t.roles.ink2)
+                }
+                // Per-vendor money (2026-12-08): how many vendors it's on, and the sheet that changes it.
+                if !m.isOwner {
+                    Text(m.vendors.isEmpty ? "All unassigned" : m.vendors.count == 1 ? "On \(m.vendors[0].name)" : "On \(m.vendors.count) vendors")
+                        .scaled(t.scale.caption, t.roles.ink2).lineLimit(1)
+                        .help(m.vendors.map { "\($0.name) \(Pricing.money($0.usd))" }.joined(separator: ", ") + " · \(Pricing.money(Double(m.unassignedTokens) * store.balance.tokenUsd)) unassigned")
+                    LinkText("By vendor") { vendorsOpen = true }
+                        .fixedSize()
+                        .popover(isPresented: $vendorsOpen, arrowEdge: .bottom) { MemberVendorCredit(memberId: m.id) { vendorsOpen = false } }
                 }
             }
             .frame(width: 110, alignment: .leading)
@@ -413,6 +431,7 @@ struct MemberRow: View {
                     Menu {
                         Button("Send credit…") { sendOpen = true }
                         Button("Take back credit…") { backOpen = true }.disabled(m.usd <= 0)
+                        Button("Credit by vendor…") { vendorsOpen = true }
                         Divider()
                         Button("Assign models…") { assignOpen = true }
                         Divider()

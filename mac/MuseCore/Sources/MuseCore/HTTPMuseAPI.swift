@@ -165,7 +165,7 @@ public final class HTTPMuseAPI: MuseAPI, ClaudeVideoUploading, @unchecked Sendab
         guard let http = resp as? HTTPURLResponse else { return data }
         if !(200..<300).contains(http.statusCode) {
             let err = try? decoder.decode(ErrorBody.self, from: data)
-            throw ApiError(err?.code ?? "http_\(http.statusCode)", err?.error ?? ApiError.plainHTTP(http.statusCode))
+            throw ApiError(err?.code ?? "http_\(http.statusCode)", err?.error ?? ApiError.plainHTTP(http.statusCode), vendor: err?.vendor)
         }
         return data
     }
@@ -247,10 +247,10 @@ public final class HTTPMuseAPI: MuseAPI, ClaudeVideoUploading, @unchecked Sendab
     public func listMembers() async throws -> [Member] { try await call("GET", "v1/members") }
     public func updateMember(id: String, _ patch: MemberPatch) async throws -> Member { try await call("PATCH", "v1/members/\(id)", patch) }
     public func sendTokens(_ move: TokenMove) async throws -> TokenMoveResult {
-        try await call("POST", "v1/wallets/transfer", TransferBody(toUserId: move.userId, tokens: move.tokens, note: move.note))
+        try await call("POST", "v1/wallets/transfer", TransferBody(toUserId: move.userId, tokens: move.tokens, note: move.note, vendor: move.vendor))
     }
     public func takeBackTokens(_ move: TokenMove) async throws -> TokenMoveResult {
-        try await call("POST", "v1/wallets/reclaim", ReclaimBody(fromUserId: move.userId, tokens: move.tokens, note: move.note))
+        try await call("POST", "v1/wallets/reclaim", ReclaimBody(fromUserId: move.userId, tokens: move.tokens, note: move.note, vendor: move.vendor))
     }
     public func imageEngine() async throws -> ImageEngine { try await call("GET", "v1/settings/image-engine") }
     public func setImageEngine(_ req: ImageEngineRequest) async throws -> ImageEngine { try await call("PATCH", "v1/settings/image-engine", req) }
