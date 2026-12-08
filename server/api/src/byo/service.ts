@@ -104,7 +104,7 @@ export class ByoService {
     const c = ctx.config;
     const hfLive = c.HIGGSFIELD_CATALOG_LIVE === 'on'
       ? { pricingUrl: c.HIGGSFIELD_PRICING_URL, schemaPage: c.HIGGSFIELD_SCHEMA_PAGE, ttlMs: c.HIGGSFIELD_CATALOG_TTL_SEC * 1000, retryMs: 5 * 60_000 } : null;
-    this.adapters = adapters(() => ({ replicate: c.REPLICATE_API_URL, falPlatform: c.FAL_PLATFORM_URL, falQueue: c.FAL_QUEUE_URL, muapi: c.MUAPI_API_URL, higgsfield: c.HIGGSFIELD_API_URL, wavespeed: c.WAVESPEED_API_URL,
+    this.adapters = adapters(() => ({ replicate: c.REPLICATE_API_URL, falPlatform: c.FAL_PLATFORM_URL, falQueue: c.FAL_QUEUE_URL, muapi: c.MUAPI_API_URL, higgsfield: c.HIGGSFIELD_API_URL, wavespeed: c.WAVESPEED_API_URL, wavespeedDocs: c.WAVESPEED_DOCS_URL,
       higgsfieldLive: hfLive }), fetchFn);
     this.video = this.videoProvider();
     this.image = this.imageEngine();
@@ -301,7 +301,8 @@ export class ByoService {
     if (b.displayName !== undefined) next.displayName = b.displayName;
     if (b.priceScale !== undefined) next.priceScale = b.priceScale;
     if (b.kind !== undefined) next.kind = b.kind;
-    if (b.price !== undefined) next.price = b.price ? { ...b.price, source: 'owner' } : null;
+    // An owner's price replaces the provider's; a per-second one still bills on the clip's seconds when the model does.
+    if (b.price !== undefined) next.price = b.price ? { ...b.price, source: 'owner', ...(b.price.basis === 'per_second' && r.price?.inputBilling ? { inputBilling: r.price.inputBilling } : {}) } : null;
     if (b.fixedInputs !== undefined) {
       const known = new Set(r.analysis.fields), mapped = new Set(Object.values(r.analysis.map));
       for (const k of Object.keys(b.fixedInputs)) {
@@ -355,16 +356,18 @@ export class ByoService {
     const a = r.analysis, price = r.price!, perSec = price.basis === 'per_second' ? price.costUsd : 0;
     // No resolution field: what it is known to make (MAGI-2: 1080p; read again for models added before), else Auto.
     const fixed = !a.map.resolution ? a.outputResolution ?? knownResolution(p.kind, r.ref) : null;
-    const resolutions: Resolution[] = (a.inputs.resolutions.length ? a.inputs.resolutions : [fixed ?? 'auto']).map(x => ({ id: x, label: x === 'auto' ? 'Auto' : x, shortSide: shortSide(x), perSec }));
+    const resolutions: Resolution[] = (a.inputs.resolutions.length ? a.inputs.resolutions : [fixed ?? 'auto']).map(x => ({ id: x, label: x === 'auto' ? 'Auto' : x, shortSide: shortSide(x), perSec: price.basis === 'per_second' ? price.perResolution?.[x] ?? perSec : perSec }));
     // Swap (owner 2026-11-28): New Swap's edit route: the clip into its video field, her pictures into its image field.
     const uses = usesOf(r);
+    const ib = price.basis === 'per_second' ? price.inputBilling : undefined;
     const swap = uses.includes('swap') && swapFit(r).capable;
     const d = a.inputs.duration ?? { min: 1, max: 60 };
     const shots = !a.videoRequired && uses.includes('shot'); // only when Shot is on (a model that needs a source video makes none)
     const extend = uses.includes('extend') && useFit(r, 'extend').capable;
     return {
       id: r.id, name: shownName(r), provider: 'byo', ref: r.id, adapter: 'byo',
-      ...(swap ? { edit: { sourceSeconds: [Math.max(1, d.min), Math.max(d.min, d.max)] as [number, number], maxImages: Math.max(1, a.inputs.referenceImages || (a.map.startImage ? 1 : 0)),
+      // A model billed on the clip's seconds takes the clip within its billing limits (HappyWan: 2–45 s).
+      ...(swap ? { edit: { sourceSeconds: (ib ? [ib.min, ib.max] : [Math.max(1, d.min), Math.max(d.min, d.max)]) as [number, number], maxImages: Math.max(1, a.inputs.referenceImages || (a.map.startImage ? 1 : 0)),
         keepsAudio: false, tested: false, defaultResolution: resolutions[0]!.id, needsCharacter: true, prompt: !!a.map.prompt,
         does: { background: a.map.prompt ? 'prompt' as const : 'no' as const, outfit: a.map.prompt ? 'prompt' as const : 'no' as const, character: 'yes' as const, look: a.map.prompt ? 'prompt' as const : 'no' as const, face: 'no' as const } } } : {}),
       modes: { text: shots && a.inputs.prompt && !a.startRequired, image: shots && a.inputs.startImage, reference: shots && a.inputs.referenceImages > 0 },
@@ -378,7 +381,7 @@ export class ByoService {
       camera: { vocab: 'generic', refStyle: p.kind === 'wavespeed' ? 'at' : 'none', referenceVideo: false }, lora: false,
       licence: { kind: 'hosted', name: 'Owner-added model' }, status: 'active',
       byo: { studioId: r.studioId, providerId: p.id, providerKind: p.kind, providerRef: r.ref, version: r.version, displayName: shownName(r), members: r.members,
-        analysis: a, fixed: r.fixedInputs, perRunUsd: price.basis === 'per_run' ? price.costUsd : 0, perSecUsd: perSec, priceScale: r.priceScale },
+        analysis: a, fixed: r.fixedInputs, perRunUsd: price.basis === 'per_run' ? price.costUsd : 0, perSecUsd: perSec, priceScale: r.priceScale, ...(ib ? { inputBilling: ib } : {}) },
     };
   }
   private usable = new Map<string, ModelRow & { providerKind: string }>();
@@ -451,7 +454,11 @@ export class ByoService {
         const k = await self.keyOf(p);
         const s = await self.adapters[k.p.kind as ProviderKind].get(k.key, h);
         if (s.error) { note(s.error, { provider: k.p.kind, stage: 'poll' }); if (s.error.detail) s.error.detail = s.error.detail.split(k.key).join('[redacted]'); }
-        return { status: s.status, url: s.url ?? null, billedSeconds: null, error: s.error };
+        // Done: what it actually cost, where the provider tells this key (WaveSpeed billings; else settled at the estimate).
+        let costUsd: number | null = null;
+        const ad = self.adapters[k.p.kind as ProviderKind];
+        if (s.status === 'succeeded' && ad.cost) costUsd = await ad.cost(k.key, h).catch(() => null);
+        return { status: s.status, url: s.url ?? null, billedSeconds: null, error: s.error, ...(costUsd != null ? { costUsd } : {}) };
       },
       async cancel(id: string) {
         try { const { p, h } = JSON.parse(id) as { p: string; h: string }; const k = await self.keyOf(p); await self.adapters[k.p.kind as ProviderKind].cancel(k.key, h); }

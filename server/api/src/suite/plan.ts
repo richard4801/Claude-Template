@@ -405,6 +405,9 @@ export function perSecond(m: ModelSpec, res: Resolution, o: { videoInput: boolea
 /** Seconds the provider bills for one take. */
 export function billedSeconds(m: ModelSpec, seconds: number, o: { videoInput: boolean; guideSeconds?: number }) {
   let s = Math.max(seconds, m.duration.minBilled ?? 0);
+  // A custom model billed on the clip's seconds (WaveSpeed HappyWan): rounded up to whole seconds, within its min–max.
+  const ib = m.byo?.inputBilling;
+  if (ib) s = Math.min(ib.max, Math.max(ib.min, ib.roundUp ? Math.ceil(seconds - 1e-9) : seconds));
   // Kling 4.0 with a video input bills the output plus the longer of the inputs or the output.
   if (m.id === 'kling-v4' && o.videoInput) s = seconds + Math.max(o.guideSeconds ?? seconds, seconds);
   return s;

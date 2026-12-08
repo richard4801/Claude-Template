@@ -104,7 +104,9 @@ export type EditCaps = { sourceSeconds: [number, number]; maxImages: number; kee
   minSourcePx?: number };
 /** An owner-added model: whose it is, how its inputs are filled and what it costs (cost basis before priceScale). */
 export type ByoSpec = { studioId: string; providerId: string; providerKind: string; providerRef: string; version: string | null; displayName: string;
-  members: boolean; analysis: import('../byo/classify.js').Analysis; fixed: Record<string, unknown>; perRunUsd: number; perSecUsd: number; priceScale: number };
+  members: boolean; analysis: import('../byo/classify.js').Analysis; fixed: Record<string, unknown>; perRunUsd: number; perSecUsd: number; priceScale: number;
+  /** Billed on the source clip's seconds (rounded up, within min–max): the output follows the clip (byo/adapters.ts InputBilling). */
+  inputBilling?: { min: number; max: number; roundUp: boolean } };
 
 const R = (id: string, label: string, shortSide: number, perSec: number, extra: Partial<Resolution> = {}): Resolution => ({ id, label, shortSide, perSec, ...extra });
 const hosted = (name: string, extra: Partial<ModelSpec['licence']> = {}): ModelSpec['licence'] => ({ kind: 'hosted', name, ...extra });

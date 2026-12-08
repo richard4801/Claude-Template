@@ -425,6 +425,7 @@ export function remixView(plan: ShotPlan) {
     uses: { from: Math.round(from * 10) / 10, to: Math.round(to * 10) / 10, of: Math.round(x.clipSeconds * 10) / 10 },
     trim: { needed: !!x.trimNeeded, tooShort: !!x.tooShort, minSeconds: x.minSeconds, maxSeconds: x.maxSeconds },
     // Seconds the provider bills: the new video, plus the clip's own seconds where it charges for them (priced into the rate otherwise).
-    billedSeconds: { output: plan.seconds, input: inputBilled, inRate: m.resolutions.some(r => r.perSecWithVideo != null) },
+    // A custom model billed on the clip's seconds (rounded up, at least its minimum): the seconds it bills.
+    billedSeconds: { output: m.byo?.inputBilling ? plan.billedPerTake : plan.seconds, input: inputBilled, inRate: m.resolutions.some(r => r.perSecWithVideo != null) },
   };
 }

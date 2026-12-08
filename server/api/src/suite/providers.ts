@@ -15,7 +15,8 @@ export { MAGI_NO_ACCESS };
 
 const run = promisify(execFile);
 
-export type ProviderStatus = { status: 'running' | 'succeeded' | 'failed' | 'canceled'; url?: string | null; billedSeconds?: number | null; /** fal: the runner's processing seconds (metrics.inference_time), what fal bills per compute second. */ computeSec?: number | null; error?: ReplicateError };
+export type ProviderStatus = { status: 'running' | 'succeeded' | 'failed' | 'canceled'; url?: string | null; billedSeconds?: number | null;
+  /** What the provider actually charged for this run (USD, before MUSE's price scale), when it reports it. */ costUsd?: number | null; /** fal: the runner's processing seconds (metrics.inference_time), what fal bills per compute second. */ computeSec?: number | null; error?: ReplicateError };
 export type StartHooks = { cancelled: () => boolean; onWait?: (seconds: number) => void | Promise<void>; /** The planned output length (the mock renders this long when the input has no duration, e.g. recast). */ seconds?: number };
 export interface VideoProvider {
   id: ProviderId;

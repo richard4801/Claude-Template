@@ -35,7 +35,7 @@ export { PAID_UNSAVED, PAID_UNCONFIRMED } from '../services/paidLost.js';
 type TakeState = { id?: string; provider?: string; done?: boolean; key?: string; billed?: number; output?: Record<string, unknown>;
   /** When the provider request was made (the timeout counts from here, across restarts). */ startedAt?: number;
   /** Our timeout asked the provider to cancel at this time. */ cancelAsked?: number;
-  /** The provider finished: it is paid for from here on, whatever happens on our side. */ paid?: boolean; result?: { url: string; billedSeconds?: number | null; at: number } };
+  /** The provider finished: it is paid for from here on, whatever happens on our side. */ paid?: boolean; result?: { url: string; billedSeconds?: number | null; costUsd?: number | null; at: number } };
 type Running = { cancelled: boolean; ids: Set<string>; done: Promise<void> };
 type Prepared = { urls: MediaUrls; prompt: string; separationCost: number; source?: { file: string; info: MediaInfo } };
 
@@ -491,7 +491,7 @@ export class SuiteRunner {
         if (!status.url) throw new ReplicateError('no video came back', 'failed');
         // From here the provider has made (and charged for) the video: it must become a take. Nothing below may fail
         // the job as "not charged"; what can't be finished is skipped, what can't be saved is reported as recoverable.
-        ts.paid = true; ts.result = { url: status.url, billedSeconds: status.billedSeconds ?? null, at: Date.now() };
+        ts.paid = true; ts.result = { url: status.url, billedSeconds: status.billedSeconds ?? null, costUsd: status.costUsd ?? null, at: Date.now() };
         await this.save(job.id, takes);
         if (!(await report(i, 0.92, 'Finishing'))) return;
         let extension: Record<string, unknown> | undefined;
@@ -511,12 +511,18 @@ export class SuiteRunner {
       // Settle: price × billed seconds (+ fixed extras); the mock charges nothing unless SUITE_MOCK_CHARGE.
       const savedSep = (job.stats as any)?.suite?.audio as { separated?: boolean; costUsd?: number } | undefined;
       const separationCost = prepared ? (await prepared).separationCost : savedSep?.costUsd ?? 0;
-      const exact = plan.perSec * billed.reduce((a, b) => a + b, 0) + plan.extraPerTake * n + separationCost;
+      // A custom model whose provider reported each take's real charge (WaveSpeed billings) settles at it (× the owner's
+      // price scale); otherwise at the estimate's rate × billed seconds (marked estimated).
+      const scale = model.byo?.priceScale ?? 1;
+      const real = model.byo ? takes.map(t => t.result?.costUsd) : [];
+      const fromProvider = !!model.byo && real.length === n && real.every(c => c != null);
+      const exact = fromProvider ? real.reduce((a, c) => a + c! * scale, 0) + separationCost
+        : plan.perSec * billed.reduce((a, b) => a + b, 0) + plan.extraPerTake * n + separationCost;
       const actual = mock && !c.SUITE_MOCK_CHARGE ? 0 : exact;
       const fresh = ((await ctx.db.select({ stats: jobs.stats }).from(jobs).where(eq(jobs.id, job.id)))[0]?.stats ?? {}) as Record<string, any>;
       await ctx.jobs.complete(job.id, {
         outputs, actualCostUsd: actual, settleNote: `${shotNote(plan.tier, plan.resolution, outputs.map(o => Number(o.durationSec) || plan.seconds), plan.mode === 'recast' ? 'Recast' : plan.mode === 'extend' ? 'Extend' : plan.mode === 'remix' ? 'Swap' : 'Shot')}${mock ? ' · test render' : ''}${recovering ? ' · recovered' : ''}`,
-        stats: { ...fresh, suite: { ...(fresh.suite ?? {}), takes, billedSeconds: billed.reduce((a, b) => a + b, 0), exactCost: exact, separationCost, ...(finishNotes.size ? { finished: [...finishNotes] } : {}) } },
+        stats: { ...fresh, suite: { ...(fresh.suite ?? {}), takes, billedSeconds: billed.reduce((a, b) => a + b, 0), exactCost: exact, costFrom: fromProvider ? 'provider' : 'estimate', separationCost, ...(finishNotes.size ? { finished: [...finishNotes] } : {}) } },
       });
     } catch (e) {
       if (st.cancelled || (e instanceof ReplicateError && e.kind === 'cancelled')) return;

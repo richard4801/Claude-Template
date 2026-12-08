@@ -235,6 +235,7 @@ const Env = z.object({
   FAL_PLATFORM_URL: z.string().default('https://api.fal.ai/v1'),
   MUAPI_API_URL: z.string().default('https://api.muapi.ai/api/v1'),
   WAVESPEED_API_URL: z.string().default('https://api.wavespeed.ai/api/v3'),
+  WAVESPEED_DOCS_URL: z.string().default('https://wavespeed.ai'),
   FAL_COST_PER_IMAGE: num(0.03),
   IMAGE_TIMEOUT_SEC: num(180),
 

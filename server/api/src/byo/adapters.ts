@@ -15,13 +15,59 @@ import { availabilityNote, HfLiveCatalog, type HfLiveEntry, type HfLiveOpts } fr
 import { friendlyName } from './names.js';
 import { knownResolution, PRESETS, type GenericSpec, type ProviderKind, type ProviderPreset } from './presets.js';
 export type { ProviderKind };
-export type Price = { basis: 'per_run' | 'per_second'; costUsd: number; source: 'provider' | 'owner' };
+/** Billing on the INPUT video's seconds (owner 2026-12-08, WaveSpeed HappyWan): rounded up, at least `min`, at most `max`. */
+export type InputBilling = { min: number; max: number; roundUp: boolean };
+export type Price = { basis: 'per_run' | 'per_second'; costUsd: number; source: 'provider' | 'owner';
+  /** Where a provider price came from: its quote for this account, or its published list price. */
+  from?: 'quote' | 'list';
+  /** $/s per resolution where it differs (costUsd is the dearest). */
+  perResolution?: Record<string, number>;
+  /** Billed per second of the source clip (a model whose output follows its input video), with these limits. */
+  inputBilling?: InputBilling };
+
+/**
+ * A provider's published pricing table (markdown, as WaveSpeed's model llms.txt pages carry under "## Pricing"):
+ * per resolution, USD per second, read from a "Per second" column or each "N s" / "N seconds" column (price ÷ N; a
+ * struck-out old price is skipped, the dearest rate kept), and the billing rules stated next to it (minimum and maximum
+ * seconds, rounding up). Null when there is no such table.
+ */
+export function parsePricingTable(md: string): { perResolution: Record<string, number>; inputBilling: InputBilling | null } | null {
+  const i = md.search(/^##\s+Pricing\b/m);
+  if (i < 0) return null;
+  const sec = md.slice(i, i + 6000).split(/^---\s*$|^##\s+(?!Pricing)/m)[0]!;
+  const rows = sec.split('\n').filter(l => /^\s*\|/.test(l)).map(l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim()));
+  if (rows.length < 3) return null;
+  const head = rows[0]!.map(h => h.toLowerCase());
+  const secsOf = head.map(h => (/per\s*second/.test(h) ? 1 : Number(/(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds?)\b/.exec(h)?.[1] ?? NaN)));
+  const perResolution: Record<string, number> = {};
+  for (const r of rows.slice(1)) {
+    const res = /^(\d{3,4}p|[248]k)$/i.exec(r[0] ?? '')?.[1];
+    if (!res) continue;
+    let best = 0;
+    r.forEach((cell, k) => {
+      const n = secsOf[k];
+      if (k === 0 || !n || !Number.isFinite(n)) return;
+      const prices = [...cell.replace(/~~[^~]*~~/g, '').matchAll(/\$\s*(\d+(?:\.\d+)?)/g)].map(m => Number(m[1]));
+      const usd = prices.at(-1);
+      if (usd != null && Number.isFinite(usd)) best = Math.max(best, usd / n);
+    });
+    if (best > 0) perResolution[res.toLowerCase().replace(/^(\d)k$/, '$1K')] = Math.round(best * 1e6) / 1e6;
+  }
+  if (!Object.keys(perResolution).length) return null;
+  const min = Number(/(\d+)[- ]second minimum|minimum of (\d+) seconds?/i.exec(sec)?.slice(1).find(Boolean) ?? NaN);
+  const max = Number(/(\d+)[- ]second maximum|maximum of (\d+) seconds?/i.exec(sec)?.slice(1).find(Boolean) ?? NaN);
+  const inputBilling = /input video|reference video|input duration|duration of the (?:reference|input|source) video/i.test(sec)
+    ? { min: Number.isFinite(min) ? min : 1, max: Number.isFinite(max) ? max : 600, roundUp: /rounded up|round(?:s|ed)? up/i.test(sec) } : null;
+  return { perResolution, inputBilling };
+}
 export type RawModel = { ref: string; version: string | null; name: string; description: string | null; analysis: Analysis; price: Price | null;
   /** Higgsfield's live list: "available", "contact_sales", …, and the words for the owner (null = available). */
   availability?: string | null; availabilityNote?: string | null };
 export type Page = { models: RawModel[]; nextCursor: string | null };
 export type RunStatus = { status: 'running' | 'succeeded' | 'failed' | 'canceled'; url?: string; error?: ReplicateError };
 export type Urls = { replicate: string; falPlatform: string; falQueue: string; muapi: string; higgsfield: string; wavespeed: string;
+  /** WaveSpeed's public model pages (pricing tables; no key is sent there). */
+  wavespeedDocs?: string;
   /** Higgsfield's live model list (public pages; null = the static catalog only). Read once, when the adapters are made. */
   higgsfieldLive?: Omit<HfLiveOpts, 'fetchFn'> | null };
 
@@ -39,6 +85,8 @@ export interface ProviderAdapter {
   start(key: string, m: { ref: string; version: string | null }, input: Record<string, unknown>): Promise<string>;
   get(key: string, handle: string): Promise<RunStatus>;
   cancel(key: string, handle: string): Promise<void>;
+  /** What a finished run actually cost (USD), where the provider reports it to this key; null = settle at the estimate. */
+  cost?(key: string, handle: string): Promise<number | null>;
 }
 
 export class ProviderUnreachable extends Error { constructor(readonly kind: ProviderKind, why: string) { super(`${kind} unreachable (${why})`); } }
@@ -737,7 +785,7 @@ export class GenericAdapter implements ProviderAdapter {
   private g: GenericSpec;
   private lists = new Map<string, { at: number; models: any[] }>();
   private details = new Map<string, { at: number; value: RawModel | null }>();
-  constructor(private pr: ProviderPreset, private base: () => string, private f: Fetch = fetch) {
+  constructor(private pr: ProviderPreset, private base: () => string, private f: Fetch = fetch, private docsBase?: () => string) {
     if (!pr.generic) throw new Error(`${pr.kind} has no generic spec`);
     this.kind = pr.kind; this.label = pr.label; this.keyHint = pr.keyHint; this.keyUrl = pr.keyUrl; this.g = pr.generic;
   }
@@ -808,13 +856,50 @@ export class GenericAdapter implements ProviderAdapter {
     if (!analysis.kind) analysis.kind = m.kind;
     if (!analysis.map.resolution) analysis.outputResolution = knownResolution(this.kind, m.id, m.description);
     const known = this.g.curated.find(c => c.id === m.id);
-    const quoted = await dearestPrice(analysis, { prompt: 'x' }, body => this.quote(key, m.id, body));
-    const price: Price | null = quoted ?? (known?.perSecUsd != null ? { basis: 'per_second', costUsd: known.perSecUsd, source: 'provider' }
-      : known?.perRunUsd != null ? { basis: 'per_run', costUsd: known.perRunUsd, source: 'provider' } : null);
+    // A model whose output follows its source video (a required video, no duration field) is billed per second of that
+    // video: a quote with a placeholder can't know the length, so its published per-second list price is used (owner
+    // 2026-12-08: HappyWan was shown "$0.38 per run" while WaveSpeed bills about $1.40 for a 7 s clip at 720p).
+    const followsVideo = !!analysis.map.video && !!analysis.videoRequired && !analysis.map.duration;
+    if (followsVideo) {
+      const listed = await this.listPrice(m.id);
+      const price: Price | null = listed ? { basis: 'per_second', costUsd: Math.max(...Object.values(listed.perResolution)), source: 'provider', from: 'list',
+        perResolution: listed.perResolution, inputBilling: listed.inputBilling ?? { min: 1, max: 600, roundUp: true } } : null;
+      const value: RawModel = { ref: m.id, version: null, name: m.name, description: m.description, analysis, price };
+      this.details.set(m.id, { at: price ? Date.now() : Date.now() - MUAPI_TTL + 30_000, value });
+      return value;
+    }
+    const quoted0 = await dearestPrice(analysis, { prompt: 'x' }, body => this.quote(key, m.id, body));
+    const quoted = quoted0 ? { ...quoted0, from: 'quote' as const } : null;
+    const price: Price | null = quoted ?? (known?.perSecUsd != null ? { basis: 'per_second', costUsd: known.perSecUsd, source: 'provider', from: 'list' }
+      : known?.perRunUsd != null ? { basis: 'per_run', costUsd: known.perRunUsd, source: 'provider', from: 'list' } : null);
     const value: RawModel = { ref: m.id, version: null, name: m.name, description: m.description, analysis, price };
     this.details.set(m.id, { at: price ? Date.now() : Date.now() - MUAPI_TTL + 30_000, value });
     if (this.details.size > 500) this.details.delete(this.details.keys().next().value!);
     return value;
+  }
+
+  /** The model's published per-second prices (its public page, no key), or null. */
+  private async listPrice(ref: string) {
+    const lp = this.g.listPrices;
+    if (!lp || !this.docsBase) return null;
+    const r = await call(this.f, this.kind, `${trim(this.docsBase())}${fill(lp.page, { ref })}`, { headers: { accept: 'text/markdown, text/plain' } }).catch(() => null);
+    const md = r?.ok ? await r.text().catch(() => '') : '';
+    return md ? parsePricingTable(md) : null;
+  }
+
+  /** What a finished run actually cost (USD), when the provider tells this key; null otherwise (settled at the estimate). */
+  async cost(key: string, handle: string): Promise<number | null> {
+    const b = this.g.billing;
+    if (!b) return null;
+    const { id } = JSON.parse(handle) as { id: string };
+    const r = await call(this.f, this.kind, this.url(b.path), { method: 'POST', headers: this.h(key), body: JSON.stringify({ [b.idsField]: [id], page: 1, page_size: 100 }) }).catch(() => null);
+    if (!r?.ok) return null;
+    const j = await r.json().catch(() => null);
+    if (!j || !this.open(j).ok) return null;
+    const items = at(j, b.itemsAt);
+    if (!Array.isArray(items)) return null;
+    const charges = items.filter(x => b.chargeTypes.includes(String(at(x, b.typeAt) ?? ''))).map(x => Number(at(x, b.priceAt))).filter(v => Number.isFinite(v) && v >= 0);
+    return charges.length ? Math.round(charges.reduce((s, v) => s + v, 0) * 1e6) / 1e6 : null;
   }
 
   async model(key: string, ref: string) {
@@ -877,7 +962,7 @@ export class GenericAdapter implements ProviderAdapter {
 // ------------------------------------------------------------------------------------------------------------ WaveSpeed
 // The first kind on the generic engine: everything about it is its preset (byo/presets.ts WAVESPEED).
 export class WaveSpeedAdapter extends GenericAdapter {
-  constructor(base: () => string, f: Fetch = fetch) { super(PRESETS.wavespeed, base, f); }
+  constructor(base: () => string, f: Fetch = fetch, docsBase?: () => string) { super(PRESETS.wavespeed, base, f, docsBase); }
 }
 /** WaveSpeed's documented MAGI-2 endpoints (its preset's curated list), in the list API's shape. */
 export const WAVESPEED_CURATED = PRESETS.wavespeed.generic!.curated.map(c => ({ model_id: c.id, name: c.name, type: c.type, description: c.description, perSecUsd: c.perSecUsd ?? 0, request_schema: c.schema }));
@@ -887,5 +972,5 @@ export const wavespeedError = (status: number, text: string) => presetError(PRES
 export const KINDS = ['replicate', 'fal', 'muapi', 'higgsfield', 'wavespeed'] as const satisfies readonly ProviderKind[]; // = Object.keys(PRESETS), as a tuple for zod
 export function adapters(urls: () => Urls, f: Fetch = fetch): Record<ProviderKind, ProviderAdapter> {
   return { replicate: new ReplicateAdapter(() => urls().replicate, f), fal: new FalAdapter(() => urls(), f), muapi: new MuapiAdapter(() => urls().muapi, f),
-    higgsfield: new HiggsfieldAdapter(() => urls().higgsfield, f, HIGGSFIELD_CATALOG, urls().higgsfieldLive ?? null), wavespeed: new WaveSpeedAdapter(() => urls().wavespeed, f) };
+    higgsfield: new HiggsfieldAdapter(() => urls().higgsfield, f, HIGGSFIELD_CATALOG, urls().higgsfieldLive ?? null), wavespeed: new WaveSpeedAdapter(() => urls().wavespeed, f, () => urls().wavespeedDocs ?? 'https://wavespeed.ai') };
 }

@@ -38,6 +38,13 @@ export type GenericSpec = {
   /** Always this URL on the kind's own host (never one from an answer: the key goes nowhere else). */
   result: { path: string; statusAt: string; outputsAt: string; errorAt: string; codeAt?: string;
     done: string[]; failed: string[]; canceled: string[] };
+  /**
+   * The model's public page with its pricing table (markdown; path on the kind's docs host, `{ref}` filled in). Read for
+   * models whose output follows their source video (no duration field), which a placeholder quote can't price by length.
+   */
+  listPrices?: { page: string };
+  /** What a finished run actually cost (a keyed lookup by prediction id); sums `priceAt` over items of `chargeTypes`. */
+  billing?: { path: string; idsField: string; itemsAt: string; priceAt: string; typeAt: string; chargeTypes: string[] };
   /** Has a cancel call (WaveSpeed: none; a started run finishes and is billed). */
   cancel?: { method: 'POST' | 'DELETE'; path: string };
   errors: { creditCodes: number[]; safetyCodes: number[]; serverCodes: number[]; creditRe: RegExp; keyRe: RegExp;
@@ -92,6 +99,10 @@ export const WAVESPEED: ProviderPreset = {
     errors: { creditCodes: [1407], safetyCodes: [1200], serverCodes: [5000, 5003], creditRe: /insufficient[ _](credits?|balance|funds)|not enough (credits?|balance)|top[ -]?up|recharge/i,
       keyRe: /api[ _-]?key|unauthori[sz]ed|invalid (access )?key/i, roleRe: /role|member|permission/i },
     refStyle: 'at',
+    // Per-model pricing tables (wavespeed.ai/models/<id>/llms.txt "## Pricing"); billings/search needs a key made by an
+    // Owner, Admin or Billing member (a Developer key gets 403: the run is then settled at its estimate).
+    listPrices: { page: '/models/{ref}/llms.txt' },
+    billing: { path: '/billings/search', idsField: 'prediction_uuids', itemsAt: 'data.items', priceAt: 'price', typeAt: 'billing_type', chargeTypes: ['deduct'] },
     curated: [
       { id: 'sand-ai/magi-2/text-to-video', name: 'MAGI-2 · Text to Video', type: 'text-to-video', perSecUsd: 0.08, resolution: '1080p', description: 'Sand AI MAGI-2: 1080p video with sound from text.',
         schema: { type: 'object', required: ['prompt'], properties: { prompt: { type: 'string', maxLength: 15000 },

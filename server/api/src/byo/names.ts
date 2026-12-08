@@ -6,7 +6,7 @@
 const WHOLE: Record<string, string> = { 'magi-2': 'MAGI-2', 'magi-1': 'MAGI-1', 'z-image': 'Z-Image', 'gpt-image-1': 'GPT Image 1', 'nano-banana': 'Nano Banana' };
 /** Words spelled their own way. */
 const WORDS: Record<string, string> = {
-  magi: 'MAGI', ltx: 'LTX', wan: 'Wan', kling: 'Kling', veo: 'Veo', seedance: 'Seedance', seedream: 'Seedream', hailuo: 'Hailuo', minimax: 'MiniMax',
+  magi: 'MAGI', ltx: 'LTX', wan: 'Wan', happywan: 'HappyWan', kling: 'Kling', veo: 'Veo', seedance: 'Seedance', seedream: 'Seedream', hailuo: 'Hailuo', minimax: 'MiniMax',
   flux: 'FLUX', sdxl: 'SDXL', sd: 'SD', hunyuan: 'Hunyuan', qwen: 'Qwen', pixverse: 'PixVerse', vidu: 'Vidu', gpt: 'GPT', grok: 'Grok', sora: 'Sora',
   runway: 'Runway', luma: 'Luma', ray: 'Ray', omni: 'Omni', ai: 'AI', hd: 'HD', '4k': '4K', '2k': '2K', '1080p': '1080p', '720p': '720p', '480p': '480p',
   t2v: 'T2V', i2v: 'I2V', v2v: 'V2V', t2i: 'T2I', i2i: 'I2I', lora: 'LoRA', ip: 'IP', id: 'ID', mmaudio: 'MMAudio', infinitetalk: 'InfiniteTalk',
