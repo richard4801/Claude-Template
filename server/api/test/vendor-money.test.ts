@@ -94,12 +94,13 @@ describe('per-vendor credit', () => {
 
   it('no credit on that vendor (and none unassigned) is a plain refusal before anything starts', async () => {
     const e = await a.ctx.money.hold(who(B), 'job_fal', 0.2, { perJob: false, vendor: 'fal' }).catch(x => x);
-    expect(e).toMatchObject({ status: 402, code: 'insufficient_vendor_credit', message: 'Not enough fal credit · ask the studio owner to add more' });
+    expect(e).toMatchObject({ status: 402, code: 'insufficient_tokens', message: 'Not enough fal credit · ask the studio owner to add more' });
+    expect(e.extra).toEqual({ vendor: 'fal' }); // the apps' existing insufficient_tokens handling, with the vendor named
     expect(await a.ctx.db.select().from(moneyHolds).where(eq(moneyHolds.refId, 'job_fal'))).toEqual([]);
     // Strict (members' Claude): unassigned credit doesn't count, only Anthropic credit.
     await A.req('POST', '/v1/wallets/transfer', { toUserId: B.id, tokens: 500 });
     const s = await a.ctx.money.hold(who(B), 'turn_x', 0.2, { perJob: false, vendor: 'anthropic', strict: true }).catch(x => x);
-    expect(s).toMatchObject({ code: 'insufficient_vendor_credit', message: 'Not enough Claude (Anthropic) credit · ask the studio owner to add more' });
+    expect(s).toMatchObject({ code: 'insufficient_tokens', message: 'Not enough Claude (Anthropic) credit · ask the studio owner to add more' });
     expect((await wallet(B)).tokens).toBe(500);
   });
 

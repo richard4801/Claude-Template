@@ -229,7 +229,8 @@ export class Money {
   /** "Not enough WaveSpeed credit · ask the studio owner to add more" (a vendor run), else the plain token refusal. */
   private shortOf(vendor: Vendor | null | undefined, have: number) {
     return vendor
-      ? new ApiError(402, 'insufficient_vendor_credit', `Not enough ${VENDOR_NAMES[vendor]} credit · ask the studio owner to add more`)
+      // The same code the apps already handle (insufficient_tokens), the vendor named in the words and in `vendor`.
+      ? Object.assign(new ApiError(402, 'insufficient_tokens', `Not enough ${VENDOR_NAMES[vendor]} credit · ask the studio owner to add more`), { extra: { vendor } })
       : new ApiError(402, 'insufficient_tokens', `Not enough tokens · ask the studio owner for more (you have ${have})`);
   }
   /** A member's split of `tokens` for a vendor run: their credit on that vendor first, then unassigned. Throws when short. */

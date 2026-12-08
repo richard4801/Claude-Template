@@ -42,7 +42,7 @@ describe('members\' Claude on the studio key', () => {
     const n = calls.length;
     const r = await turn(B, chat.id);
     expect(r.status).toBe(402);
-    expect(r.body).toMatchObject({ code: 'insufficient_vendor_credit', error: 'Not enough Claude (Anthropic) credit · ask the studio owner to add more' });
+    expect(r.body).toMatchObject({ code: 'insufficient_tokens', error: 'Not enough Claude (Anthropic) credit · ask the studio owner to add more' });
     expect(calls.length).toBe(n);
     expect((await B.req('GET', '/v1/claude/status')).body.membersInApp).toMatchObject({ enabled: true, creditUsd: 0 });
   });

@@ -54,7 +54,7 @@ vendor** ("$10 on WaveSpeed"). Server: `src/money/money.ts`, `src/money/vendors.
   member's run holds from their credit on that run's vendor first, then from unassigned, so the friend's account keeps
   working until the owner assigns credit. The owner can move unassigned credit onto a vendor (`/v1/wallets/assign`).
   Members' Claude is strict: it needs Anthropic credit itself.
-- **Refusal** (before anything starts): 402 `insufficient_vendor_credit`, "Not enough WaveSpeed credit · ask the studio
+- **Refusal** (before anything starts): 402 `insufficient_tokens` (with `vendor`), "Not enough WaveSpeed credit · ask the studio
   owner to add more". Per-vendor daily cap: 402 `over_vendor_day_limit`.
 - **Spend rows** carry `vendor` and `estimated` (true: MUSE's quote; false: metered from the vendor's billed seconds,
   tokens, compute seconds or our pods' GPU time).
@@ -98,7 +98,7 @@ tokens, usd, heldTokens, capPerDayUsd}]`; its `tokens`/`usd` now include vendor 
 - Owner switch: `PATCH /v1/claude/settings {membersEnabled: bool, membersModel: '<id>' | null}` (null = the Sonnet tier,
   `claude-sonnet-5-5`). `GET /v1/claude/status` → `membersInApp: {enabled, available, model}` (+ `creditUsd` for a member).
 - `POST /v1/claude/chats/:id/turn` now also takes members: 409 `members_claude_off` while the switch is off; 402
-  `insufficient_vendor_credit` without Anthropic credit (unassigned credit doesn't count); 402 `over_vendor_day_limit` over
+  `insufficient_tokens` (vendor `anthropic`) without Anthropic credit (unassigned credit doesn't count); 402 `over_vendor_day_limit` over
   the member's daily Claude cap. The turn runs on the members model (the chat's own pick doesn't change it), with only
   member tools (privacy as in "Member privacy" below), stops between steps when the credit runs out ("I stopped: your
   Claude credit ran out"), and settles to the usage's actual cost: input, output, cache reads and 5-minute cache writes ×
