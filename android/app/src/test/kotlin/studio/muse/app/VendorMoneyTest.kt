@@ -190,6 +190,7 @@ class VendorMoneyTest {
     /** The SSE chat path with fakes: a member's turn runs on the server and never touches the owner's Mac relay. */
     @Test fun memberChatRunsOnTheServerNeverTheRelay() = runBlocking<Unit> {
         val fake = FakeClaudeApi(CoroutineScope(Dispatchers.Unconfined), stepDelayMs = 0)
+        fake.membersInApp = ClaudeMembersInApp(enabled = false, available = true) // the server has an Anthropic key
         var relayed = 0
         val api = object : ClaudeApi by fake {
             override suspend fun post(threadId: String, text: String, attachments: List<String>): ClaudeSend { relayed++; return fake.post(threadId, text, attachments) }
@@ -279,6 +280,7 @@ class VendorMoneyScreenshotTest(private val width: Int, private val state: Strin
         compose.mainClock.autoAdvance = false
         if (state.startsWith("member_chat")) {
             val claude = fake.claude
+            claude.membersInApp = ClaudeMembersInApp(enabled = false, available = true)
             if (state == "member_chat_on") runBlocking { claude.setMembersClaude(ClaudeMembersPatch(enabled = true)) }
             val store = ClaudeChatStore({ claude }, CoroutineScope(Dispatchers.Unconfined), "suite", "a_demo")
             store.setOwner(false)

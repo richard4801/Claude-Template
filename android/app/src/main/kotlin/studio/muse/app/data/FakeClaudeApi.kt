@@ -39,8 +39,9 @@ class FakeClaudeApi(
     private val turns = mutableMapOf<String, ClaudeTurn>()
     private val jobs = mutableMapOf<String, Job>()
 
-    /** Members' Claude in the app (per-vendor money): off until the owner switches it on. */
-    @Volatile var membersInApp = ClaudeMembersInApp(enabled = false, available = true)
+    /** Members' Claude in the app (per-vendor money): off until the owner switches it on. The demo has no Anthropic key
+     *  for it unless a test or the demo turns one on ([available]), so the owner's Mac-offline card stays as it was. */
+    @Volatile var membersInApp = ClaudeMembersInApp(enabled = false, available = false)
 
     private fun statusNow() = ClaudePlanStatus(mac, fallback, CONNECTOR_URL, OPEN_IN_CLAUDE_URL, membersInApp)
 
