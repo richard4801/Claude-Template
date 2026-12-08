@@ -78,6 +78,9 @@ describe('WaveSpeed against a FAKE WaveSpeed', () => {
             { model_id: 'wavespeed-ai/qwen-image/edit-plus', name: 'Qwen Image Edit Plus', base_price: 0.02, type: 'image-to-image', description: 'edit with references',
               api_schema: { api_schemas: [{ type: 'model_run', request_schema: { type: 'object', required: ['prompt'], properties: { prompt: { type: 'string' },
                 images: { type: 'array', items: { type: 'string' }, maxItems: 3 }, size: { type: 'string', enum: ['1024*1536'] } } } }] } },
+            { model_id: 'alibaba/happywan/motion-control', name: 'alibaba/happywan/motion-control', base_price: 0.5, type: 'motion-control', description: 'Transfers the motion of a reference video onto a character',
+              api_schema: { api_schemas: [{ type: 'model_run', request_schema: { type: 'object', required: ['video'], properties: { video: { type: 'string' },
+                reference_images: { type: 'array', items: { type: 'string' }, maxItems: 50 }, prompt: { type: 'string' }, resolution: { type: 'string', enum: ['480p', '720p', '1080p'] } } } }] } },
             { model_id: 'some/llm', name: 'An LLM', type: 'text-to-text' },
           ] });
         }
@@ -118,6 +121,10 @@ describe('WaveSpeed against a FAKE WaveSpeed', () => {
     const p = await ad().search(KEY, { limit: 20 });
     expect(p.models.map(m => m.ref)).toEqual(expect.arrayContaining([R2V, 'wavespeed-ai/z-image/turbo', 'sand-ai/magi-2/text-to-video', 'sand-ai/magi-2/image-to-video']));
     expect(p.models.map(m => m.ref)).not.toContain('some/llm');
+    // A type the preset doesn't map (owner 2026-12-08: HappyWan Motion Control was missing): kept, read as video, Swap-capable.
+    const mc = p.models.find(m => m.ref === 'alibaba/happywan/motion-control')!;
+    expect(mc.analysis.kind).toBe('video');
+    expect(swapFit({ analysis: mc.analysis, kind: 'video' }).capable).toBe(true);
     expect(p.models.find(m => m.ref === R2V)!.price).toEqual({ basis: 'per_second', costUsd: 0.08, source: 'provider' });
     // Listed by its id only: the curated name, else one made from the id.
     expect(p.models.find(m => m.ref === R2V)!.name).toBe('MAGI-2 · Reference to Video');
