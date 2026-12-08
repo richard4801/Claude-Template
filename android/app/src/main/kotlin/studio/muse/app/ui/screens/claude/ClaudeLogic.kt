@@ -301,6 +301,9 @@ data class StatusLineText(val text: String, val tone: Tone)
 
 object ClaudeText {
     const val MODE = "On your Claude plan, answered by your Mac"
+    /** Members' Claude (2026-12-08). */
+    const val MEMBER_MODE = "On the studio's Anthropic key · paid from your Anthropic credit"
+    const val SERVER_MODE = "On the studio's Anthropic key"
     const val ANSWERING = "Your Mac is answering"
     const val WAITING = "Waiting for your Mac…"
     const val OFFLINE = "Claude on your Mac is offline"
@@ -334,6 +337,10 @@ object ClaudeText {
             t != null && t.active && t.api -> StatusLineText(API, Tone.WAIT)
             t != null && t.state == "queued" -> StatusLineText(WAITING, Tone.WAIT)
             t != null && t.state == "running" -> StatusLineText(ANSWERING, Tone.GOOD)
+            // Members' Claude: a member (or an owner with no Claude Code on a Mac) chats on the studio's key, never the Mac.
+            ui.memberOff != null -> StatusLineText("Claude in the app is off for members", Tone.OFF)
+            !ui.owner -> StatusLineText(MEMBER_MODE, Tone.GOOD)
+            ui.viaServer -> StatusLineText(SERVER_MODE, Tone.GOOD)
             ui.refusal != null -> StatusLineText(OFFLINE, Tone.OFF)
             mac == null -> StatusLineText(MODE, Tone.GOOD)
             !mac.online -> StatusLineText(OFFLINE, Tone.OFF)

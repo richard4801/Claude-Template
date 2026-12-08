@@ -150,7 +150,10 @@ fun MemberVendorCreditPanel(member: Member, onDone: () -> Unit) {
             VendorText.IDS.forEach { id -> ChoiceChip(VendorText.name(id), id == vendor, { vendor = id }) }
         }
         Caption("${Pricing.money(on?.usd ?: 0.0)} on ${VendorText.name(vendor)} now")
-        Segmented(VendorMove.entries.map { it.name to it.label }, move.name, { move = VendorMove.valueOf(it) })
+        // What to do: four short choices that scroll on a narrow phone rather than squeeze.
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(MuseSpace.s1)) {
+            VendorMove.entries.forEach { mv -> ChoiceChip(mv.label, mv == move, { move = mv }) }
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MuseSpace.s2)) {
             Input(amount, { amount = Credit.filterInput(it) }, Modifier.weight(1f), placeholder = "5.00", keyboard = KeyboardType.Decimal, calm = true)
             if (move == VendorMove.TAKE_BACK) DangerButton(vendorButton(move, usd), { submit() })

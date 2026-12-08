@@ -440,6 +440,8 @@ private fun ChatHeader(ui: ClaudeChatUi, title: String, horizontal: Dp, compact:
 internal fun ModelEffortChips(ui: ClaudeChatUi, actions: ClaudeChatActions) {
     val list = ui.models?.takeIf { it.models.isNotEmpty() } ?: return
     if (ui.thread == null) return
+    // A member's turns run on the members' model the owner picked: no model or effort choice here.
+    if (!ui.owner) return
     val m = muse
     val c = ui.choice
     var models by remember { mutableStateOf(false) }
