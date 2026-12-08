@@ -467,10 +467,11 @@ export class ByoService {
         const k = await self.keyOf(p);
         const s = await self.adapters[k.p.kind as ProviderKind].get(k.key, h);
         if (s.error) { note(s.error, { provider: k.p.kind, stage: 'poll' }); if (s.error.detail) s.error.detail = s.error.detail.split(k.key).join('[redacted]'); }
-        // Done: what it actually cost, where the provider tells this key (WaveSpeed billings; else settled at the estimate).
+        // Done: what it actually cost, where the provider tells this key (Muapi in its result; WaveSpeed billings, fal
+        // billing events); else settled at the estimate.
         let costUsd: number | null = null;
         const ad = self.adapters[k.p.kind as ProviderKind];
-        if (s.status === 'succeeded' && ad.cost) costUsd = await ad.cost(k.key, h).catch(() => null);
+        if (s.status === 'succeeded') costUsd = s.costUsd ?? (ad.cost ? await ad.cost(k.key, h).catch(() => null) : null);
         return { status: s.status, url: s.url ?? null, billedSeconds: null, error: s.error, ...(costUsd != null ? { costUsd } : {}) };
       },
       async cancel(id: string) {
@@ -529,6 +530,8 @@ export class ByoService {
         try { k = await self.keyOf(r.providerId); } catch { throw new ImageEngineError("The provider's key can't be used", 'engine_unavailable'); }
         const ad = self.adapters[k.p.kind as ProviderKind];
         const images: EngineImage[] = [];
+        /** Each kept image's cost as the provider reported it (null: not reported, so the whole set settles at the estimate). */
+        const reported: (number | null)[] = [];
         // Made images carry no bill of their own here: their cost (and one the provider made but we lost) is recorded.
         const fail = (e: ImageEngineError, paidToo = false) => { e.partial = images.slice(); e.wastedUsd = perImage * (images.length + (paidToo ? 1 : 0)); return e; };
         /** The owner's diagnostic (lib/failure.ts): this provider and model, the provider's own words (the key removed). */
@@ -558,7 +561,11 @@ export class ByoService {
             for (;;) {
               // A status check that didn't get through is asked again (the image may be on its way, and billed).
               const s = await ad.get(k.key, h).catch(() => ({ status: 'running' as const }));
-              if (s.status === 'succeeded') { images.push({ url: s.url }); break; }
+              if (s.status === 'succeeded') {
+                images.push({ url: s.url });
+                reported.push(s.costUsd ?? (ad.cost ? await ad.cost(k.key, h).catch(() => null) : null));
+                break;
+              }
               if (s.status === 'failed' && more && s.error?.kind !== 'refused' && s.error?.kind !== 'out_of_credit') {
                 self.ctx.log.warn({ provider: k.p.kind, model: r.ref, size: sizes[si], failure: diag(s.error, 'poll') }, 'custom image model failed at this size · trying the next one');
                 retry = true; break;
@@ -578,6 +585,9 @@ export class ByoService {
             if (!retry) break;
           }
         }
+        // The provider's own charges (× the owner's price scale) when it reported every one; else the per-image price.
+        if (images.length && reported.length === images.length && reported.every(c => c != null))
+          return { images, seed: req.seed, costUsd: Math.round(reported.reduce((a, c) => a + c!, 0) * r.priceScale * 1e6) / 1e6, costActual: true };
         return { images, seed: req.seed, costUsd: perImage * images.length };
       },
     };

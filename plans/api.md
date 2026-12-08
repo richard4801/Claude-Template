@@ -59,8 +59,14 @@ vendor** ("$10 on WaveSpeed"). Server: `src/money/money.ts`, `src/money/vendors.
 - **Overrun** (actual cost above the hold): paid from that vendor's credit, then studio overhead; never from unassigned.
 - **Refusal** (before anything starts): 402 `insufficient_tokens` (with `vendor`), "Not enough WaveSpeed credit · ask the studio
   owner to add more". Per-vendor daily cap: 402 `over_vendor_day_limit`.
-- **Spend rows** carry `vendor` and `estimated` (true: MUSE's quote; false: metered from the vendor's billed seconds,
-  tokens, compute seconds or our pods' GPU time).
+- **Spend rows** carry `vendor` and `estimated` (true: MUSE's quote; false: the vendor's own charge, or metered from the
+  vendor's billed seconds, tokens, compute seconds or our pods' GPU time).
+- **Actual cost** (settled at the vendor's own number, `estimated: false`; `src/money/actualCost.ts`): WaveSpeed
+  `POST /api/v3/billings/search {prediction_uuids}` → `price`; fal `GET /v1/models/billing-events?request_id=` →
+  `cost_total` (the key needs `billing:usage:read`; asked up to 3 times while fal records it); Muapi the result's
+  `cost.amount_usd` or the `X-MuAPI-Cost-USD` header (refunded = $0). Custom models apply the owner's price scale. Covers
+  suite video runs (custom models on all three, and fal on the server key) and photos (custom models, fal on the server
+  key). With no number back (or not every take/photo reported), the run settles at the estimate, marked estimated.
 
 ### Endpoints
 

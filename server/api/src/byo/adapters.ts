@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { CREDIT_RE, errorText, ReplicateError, SAFETY_RE } from '../replicate/client.js';
 import { analyse, type Analysis, type Kind } from './classify.js';
 import { note } from '../lib/failure.js';
+import { falRequestCost, muapiCost } from '../money/actualCost.js';
 import { availabilityNote, HfLiveCatalog, type HfLiveEntry, type HfLiveOpts } from './hfCatalog.js';
 
 import { friendlyName } from './names.js';
@@ -64,7 +65,8 @@ export type RawModel = { ref: string; version: string | null; name: string; desc
   /** Higgsfield's live list: "available", "contact_sales", …, and the words for the owner (null = available). */
   availability?: string | null; availabilityNote?: string | null };
 export type Page = { models: RawModel[]; nextCursor: string | null };
-export type RunStatus = { status: 'running' | 'succeeded' | 'failed' | 'canceled'; url?: string; error?: ReplicateError };
+export type RunStatus = { status: 'running' | 'succeeded' | 'failed' | 'canceled'; url?: string; error?: ReplicateError;
+  /** What the run cost (USD), when the provider says so in its result (Muapi); else `cost()` is asked. */ costUsd?: number | null };
 export type Urls = { replicate: string; falPlatform: string; falQueue: string; muapi: string; higgsfield: string; wavespeed: string;
   /** WaveSpeed's public model pages (pricing tables; no key is sent there). */
   wavespeedDocs?: string;
@@ -338,6 +340,11 @@ export class FalAdapter implements ProviderAdapter {
     if (st.status === 'FAILED' || st.error) { const t = errorText(st.error ?? 'failed'); return { status: 'failed', error: new ReplicateError(t, SAFETY_RE.test(t) ? 'refused' : 'failed') }; }
     return { status: 'running' };
   }
+  /** fal's billed cost for the request (billing events' cost_total); null when the key may not read billing. */
+  async cost(key: string, handle: string): Promise<number | null> {
+    const { id } = JSON.parse(handle) as { id?: string };
+    return id ? falRequestCost(this.f, this.urls().falPlatform, key, id) : null;
+  }
   async cancel(key: string, handle: string) {
     const h = JSON.parse(handle) as { c: string };
     await this.f(h.c, { method: 'PUT', headers: this.h(key), signal: AbortSignal.timeout(30_000) }).catch(() => null);
@@ -532,14 +539,15 @@ export class MuapiAdapter implements ProviderAdapter {
     const r = await this.f(`${trim(this.base())}/predictions/${encodeURIComponent(id)}/result`, { headers: this.h(key), signal: AbortSignal.timeout(30_000) }).catch(() => null);
     if (r && (r.status === 401 || r.status === 403)) return { status: 'failed', error: new ReplicateError("Muapi refused the studio's key", 'unavailable', r.status) };
     if (!r || !r.ok) return { status: 'running' };
-    const p = (await r.json().catch(() => ({}))) as { status?: string; outputs?: unknown[]; error?: unknown; has_nsfw_contents?: unknown[] };
+    const p = (await r.json().catch(() => ({}))) as { status?: string; outputs?: unknown[]; error?: unknown; has_nsfw_contents?: unknown[]; cost?: unknown };
     const st = String(p.status ?? '').toLowerCase();
     if (st === 'completed' || st === 'succeeded') {
       const outs = Array.isArray(p.outputs) ? p.outputs : [];
       const flags = Array.isArray(p.has_nsfw_contents) ? p.has_nsfw_contents : [];
       // Muapi flags outputs it thinks are NSFW: those aren't used; all flagged is a refusal.
       const url = firstUrl(outs.filter((_, i) => flags[i] !== true));
-      if (url) return { status: 'succeeded', url };
+      // Muapi's own charge for it (cost.amount_usd, or the X-MuAPI-Cost-USD header).
+      if (url) return { status: 'succeeded', url, costUsd: muapiCost(p, r.headers) };
       // Made (and billed) but not usable: refused or empty, said honestly (never "you weren't charged").
       if (flags.some(x => x === true)) return { status: 'failed', error: paidError('Muapi flagged the result as NSFW', 'refused') };
       return { status: 'failed', error: note(paidError('no output came back', 'failed'), { detail: errorText(p), stage: 'poll', provider: 'muapi' }) };

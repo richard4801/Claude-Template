@@ -24,7 +24,9 @@ export async function makeApp(env: Record<string, string> = {}, opts: BuildOptio
     db = await openDb(url);
   }
   const config = loadConfig({ DATABASE_URL: 'pglite://memory', UPLOAD_DIR: dir, LOG_LEVEL: 'silent', SPEED: '2400', GEN_MS: '20', DISPATCH_MS: '50', SCHEDULER_MS: '50',
-    BALANCE_CACHE_SEC: '0', AUTH_RATE_PER_MIN: '1000', PUBLIC_URL: '', HIGGSFIELD_CATALOG_LIVE: 'off', ...env });
+    BALANCE_CACHE_SEC: '0', AUTH_RATE_PER_MIN: '1000', PUBLIC_URL: '', HIGGSFIELD_CATALOG_LIVE: 'off',
+    // Never the real fal platform (billing events, balance) from a test: a closed local port unless a test fakes it.
+    FAL_PLATFORM_URL: 'http://127.0.0.1:9/fal/v1', ...env });
   const app = await buildApp(config, { logger: false, ...opts, db });
   const close = async () => { await app.close(); if (db && !opts.db) await db.close(); fs.rmSync(dir, { recursive: true, force: true }); };
   return { ...app, close, dir };

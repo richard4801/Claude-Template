@@ -2,6 +2,7 @@
 import { sleep } from '../lib/util.js';
 import { outputUrl, ReplicateError, SAFETY_RE, CREDIT_RE, errorText, type ReplicateClient } from '../replicate/client.js';
 import { outMpFor, type PhotoMetrics } from '../pricing.js';
+import { falRequestCost } from '../money/actualCost.js';
 
 export type ImageRequest = {
   prompt: string;
@@ -24,7 +25,8 @@ export type ImageRequest = {
 /** What one prediction is billed on (Replicate): the service computes the exact cost once the output's size is known. */
 export type PhotoBillInfo = { kind: 'shot' | 'edit'; inMp: number; outMp: number; metrics?: PhotoMetrics | null };
 export type EngineImage = { url?: string; b64?: string; asset?: string; bill?: PhotoBillInfo };
-export type ImageResult = { images: EngineImage[]; seed?: number; costUsd?: number };
+export type ImageResult = { images: EngineImage[]; seed?: number; costUsd?: number;
+  /** costUsd is what the vendor reported it charged (else MUSE's per-image price: an estimate). */ costActual?: boolean };
 export type EngineSelection = { provider: 'simulated' | 'fal' | 'custom-http' | 'replicate' | 'byo' /* WS5: an owner-added model, `model` = its id */; model: string; url?: string;
   /** Replicate: the model for edits of an existing photo. */
   editModel?: string };
@@ -79,7 +81,7 @@ export class CustomHttpEngine implements ImageEngine {
 export class FalEngine implements ImageEngine {
   readonly provider = 'fal' as const;
   constructor(private key: string | undefined, private base: string, private costPerImage: number, private timeoutMs: number,
-    private fetchFn: typeof fetch = fetch, private pollMs = 1000) {}
+    private fetchFn: typeof fetch = fetch, private pollMs = 1000, /** fal's platform API, for the request's billed cost. */ private platformUrl?: string) {}
   private headers() { return { authorization: `Key ${this.key}`, 'content-type': 'application/json' }; }
   async generate(req: ImageRequest, sel: EngineSelection): Promise<ImageResult> {
     if (!this.key) throw new ImageEngineError('FAL_KEY is not set on the server');
@@ -121,7 +123,10 @@ export class FalEngine implements ImageEngine {
     }
     if (!out) throw paidLost(`fal result error (${last})`);
     if (!out.images?.length) throw paidLost('fal returned no images');
-    return { images: out.images.map(i => ({ url: i.url })), seed: out.seed ?? req.seed, costUsd: this.costPerImage * out.images.length };
+    // fal's billed cost for the request (billing events), else the per-image price.
+    const billed = this.platformUrl ? await falRequestCost(this.fetchFn, this.platformUrl, this.key, q.request_id) : null;
+    return { images: out.images.map(i => ({ url: i.url })), seed: out.seed ?? req.seed,
+      ...(billed != null ? { costUsd: billed, costActual: true } : { costUsd: this.costPerImage * out.images.length }) };
   }
 }
 

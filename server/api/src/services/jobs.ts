@@ -472,7 +472,8 @@ export class JobService {
   /** Finished: create takes, settle the hold to the actual cost. */
   async complete(jobId: string, o: { outputs?: Record<string, unknown>[]; gpuSeconds?: number; costPerHr?: number; simulated?: boolean; stats?: Record<string, unknown> | null;
     /** Hosted engines: the exact cost (Replicate: price × billed seconds) and the ledger line. */
-    actualCostUsd?: number; settleNote?: string }) {
+    actualCostUsd?: number; settleNote?: string;
+    /** Whether actualCostUsd is MUSE's estimate rather than the vendor's own number (default: worked out below). */ estimated?: boolean }) {
     const now = Date.now();
     const j = await this.get(jobId);
     if (!j || j.state !== 'running') return null;
@@ -487,7 +488,7 @@ export class JobService {
     if (!u) return null;
     // Metered (the vendor's billed seconds × its price, or our pod's GPU time) unless it fell back to the quote.
     if (u.userId) await this.ctx.money.settle(u.studioId, u.userId, u.id, u.holdTokens, actual, o.settleNote,
-      { vendor: await jobVendor(this.ctx, u), estimated: o.actualCostUsd == null && (!!o.simulated || o.gpuSeconds == null) });
+      { vendor: await jobVendor(this.ctx, u), estimated: o.estimated ?? (o.actualCostUsd == null && (!!o.simulated || o.gpuSeconds == null)) });
     if (u.kind === 'lora-train') { await this.ctx.lora.onDone(u); this.kick(); return u; }
     const n = u.request.takes ?? 1;
     const [o2] = u.outfitId ? await this.ctx.db.select().from(outfits).where(eq(outfits.id, u.outfitId)) : [];

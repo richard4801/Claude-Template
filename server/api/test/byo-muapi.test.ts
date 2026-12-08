@@ -133,7 +133,9 @@ describe('Bring your own provider · Muapi against a FAKE Muapi (recorded fixtur
           if (/BROKE/.test(p)) return json(402, { detail: 'Insufficient balance. Please top up your wallet.' });
           if (/BUSY/.test(p)) return json(429, { detail: 'Too many requests' });
           const id = `req_${runs.size + 1}`;
-          const done = { id, status: 'completed', outputs: [`${base}/out.mp4`], urls: { get: `${base}/mu/api/v1/predictions/${id}/result` }, has_nsfw_contents: [false] };
+          const done = { id, status: 'completed', outputs: [`${base}/out.mp4`], urls: { get: `${base}/mu/api/v1/predictions/${id}/result` }, has_nsfw_contents: [false],
+            // Muapi's own charge in the result (https://muapi.ai/docs/credits), on prompts marked COSTED.
+            ...(/COSTED/.test(p) ? { cost: { amount_usd: 0.62, amount_credits: 62, bonus_credits_used: 0, refunded: false } } : {}) };
           runs.set(id, /NSFWOUT/.test(p) ? { ...done, has_nsfw_contents: [true] }
             : /FAILLATER/.test(p) ? { id, status: 'failed', outputs: [], error: 'Content policy violation' }
             : /HOLD/.test(p) ? { id, status: 'processing', outputs: [] } : done);
@@ -194,7 +196,7 @@ describe('Bring your own provider · Muapi against a FAKE Muapi (recorded fixtur
     calls.length = 0;
     const h = await ad.start(MU_GOOD, { ref: 'happy-horse-1-image-to-video', version: 'happy-horse-1-image-to-video' }, { prompt: 'A horse runs', images_list: 'https://cdn.example/s.jpg', duration: 5 });
     expect(calls[0]).toMatchObject({ method: 'POST', url: '/mu/api/v1/happy-horse-1-image-to-video', key: MU_GOOD, body: { prompt: 'A horse runs', images_list: ['https://cdn.example/s.jpg'], duration: 5 } });
-    expect(await ad.get(MU_GOOD, h)).toEqual({ status: 'succeeded', url: `${base}/out.mp4` });
+    expect(await ad.get(MU_GOOD, h)).toEqual({ status: 'succeeded', url: `${base}/out.mp4`, costUsd: null }); // no cost in this result: settled at the estimate
     await expect(ad.start(MU_GOOD, { ref: 'x', version: '../account' }, { prompt: 'p' })).rejects.toMatchObject({ kind: 'failed' });
     await expect(ad.start(MU_GOOD, { ref: 'seedance-2-t2v', version: 'seedance-v2.0-t2v' }, { prompt: 'REFUSE this' })).rejects.toMatchObject({ kind: 'refused' });
     await expect(ad.start(MU_GOOD, { ref: 'seedance-2-t2v', version: 'seedance-v2.0-t2v' }, { prompt: 'BROKE' })).rejects.toMatchObject({ kind: 'out_of_credit', status: 402 });
@@ -364,6 +366,13 @@ describe('Bring your own provider · Muapi against a FAKE Muapi (recorded fixtur
       expect(calls.some(c => /^\/mu\/api\/v1\/predictions\/req_\d+\/result$/.test(c.url) && c.key === MU_GOOD)).toBe(true);
       const settle = (await a.ctx.db.select().from(ledger).where(eq(ledger.jobId, ok.id))).find(x => x.kind === 'settle');
       expect(Math.abs(settle!.amountUsd)).toBeCloseTo(0.75, 6); // 5 s × $0.15
+      expect(settle).toMatchObject({ vendor: 'muapi', estimated: true }); // Muapi reported no cost: MUSE's estimate
+      // Muapi reports its charge in the result: the run settles at it (× the model's price scale, 1 here), marked actual.
+      const costed = await run(member!, 'COSTED: a lighthouse at dawn.');
+      expect(costed.job.state).toBe('done');
+      const cs = (await a.ctx.db.select().from(ledger).where(eq(ledger.jobId, costed.id))).find(x => x.kind === 'settle');
+      expect(cs).toMatchObject({ vendor: 'muapi', estimated: false });
+      expect(Math.abs(cs!.amountUsd)).toBeCloseTo(0.62, 6);
 
       const refused = await run(member!, 'REFUSE: she walks along the pier.');
       expect(refused.job).toMatchObject({ state: 'failed', errorCode: 'provider_refused' });

@@ -82,7 +82,7 @@ export class ImageService {
     const c = ctx.config;
     this.engines = {
       simulated: new SimulatedEngine(() => ctx.config.GEN_MS),
-      fal: new FalEngine(c.FAL_KEY, c.FAL_QUEUE_URL, c.FAL_COST_PER_IMAGE, c.IMAGE_TIMEOUT_SEC * 1000, fetchFn),
+      fal: new FalEngine(c.FAL_KEY, c.FAL_QUEUE_URL, c.FAL_COST_PER_IMAGE, c.IMAGE_TIMEOUT_SEC * 1000, fetchFn, undefined, c.FAL_PLATFORM_URL),
       'custom-http': new CustomHttpEngine(c.IMAGE_TIMEOUT_SEC * 1000, fetchFn),
       replicate: new ReplicateImageEngine(ctx.replicate, () => {
         const k = ctx.config;
@@ -507,7 +507,7 @@ export class ImageService {
     const total = costs.reduce((a, b) => a + b, 0);
     o.bill?.waste(lostUsd);
     if (!refs.length) { o.bill?.waste(total); throw photoFail(new PhotoError(502, 'image_engine_failed', PHOTO_FAILED, total), providerFailure(new Error('the provider answered but no image could be kept'), { provider: sel.provider, model: sel.model, stage: 'download' })); }
-    o.bill?.add(total);
+    o.bill?.add(total, !!out.costActual);
     return { images: refs, seed: out.seed, costUsd: total, costs, selection: sel };
   }
 

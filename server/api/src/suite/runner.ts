@@ -511,17 +511,19 @@ export class SuiteRunner {
       // Settle: price × billed seconds (+ fixed extras); the mock charges nothing unless SUITE_MOCK_CHARGE.
       const savedSep = (job.stats as any)?.suite?.audio as { separated?: boolean; costUsd?: number } | undefined;
       const separationCost = prepared ? (await prepared).separationCost : savedSep?.costUsd ?? 0;
-      // A custom model whose provider reported each take's real charge (WaveSpeed billings) settles at it (× the owner's
-      // price scale); otherwise at the estimate's rate × billed seconds (marked estimated).
-      const scale = model.byo?.priceScale ?? 1;
-      const real = model.byo ? takes.map(t => t.result?.costUsd) : [];
-      const fromProvider = !!model.byo && real.length === n && real.every(c => c != null);
+      // A run whose provider reported each take's real charge (WaveSpeed billings, fal billing events, Muapi's result)
+      // settles at it (× the owner's price scale for the model); otherwise at the estimate's rate × billed seconds,
+      // marked estimated unless the provider reported every take's billed seconds (Replicate).
+      const scale = model.byo?.priceScale ?? (await ctx.suite.prefs(job.studioId).catch(() => null))?.models?.[model.id]?.priceScale ?? 1;
+      const real = takes.map(t => t.result?.costUsd);
+      const fromProvider = !mock && real.length === n && real.every(c => c != null);
+      const metered = takes.length > 0 && takes.every(t => t.result?.billedSeconds != null);
       const exact = fromProvider ? real.reduce((a, c) => a + c! * scale, 0) + separationCost
         : plan.perSec * billed.reduce((a, b) => a + b, 0) + plan.extraPerTake * n + separationCost;
       const actual = mock && !c.SUITE_MOCK_CHARGE ? 0 : exact;
       const fresh = ((await ctx.db.select({ stats: jobs.stats }).from(jobs).where(eq(jobs.id, job.id)))[0]?.stats ?? {}) as Record<string, any>;
       await ctx.jobs.complete(job.id, {
-        outputs, actualCostUsd: actual, settleNote: `${shotNote(plan.tier, plan.resolution, outputs.map(o => Number(o.durationSec) || plan.seconds), plan.mode === 'recast' ? 'Recast' : plan.mode === 'extend' ? 'Extend' : plan.mode === 'remix' ? 'Swap' : 'Shot')}${mock ? ' · test render' : ''}${recovering ? ' · recovered' : ''}`,
+        outputs, actualCostUsd: actual, estimated: !mock && !fromProvider && !metered, settleNote: `${shotNote(plan.tier, plan.resolution, outputs.map(o => Number(o.durationSec) || plan.seconds), plan.mode === 'recast' ? 'Recast' : plan.mode === 'extend' ? 'Extend' : plan.mode === 'remix' ? 'Swap' : 'Shot')}${mock ? ' · test render' : ''}${recovering ? ' · recovered' : ''}`,
         stats: { ...fresh, suite: { ...(fresh.suite ?? {}), takes, billedSeconds: billed.reduce((a, b) => a + b, 0), exactCost: exact, costFrom: fromProvider ? 'provider' : 'estimate', separationCost, ...(finishNotes.size ? { finished: [...finishNotes] } : {}) } },
       });
     } catch (e) {

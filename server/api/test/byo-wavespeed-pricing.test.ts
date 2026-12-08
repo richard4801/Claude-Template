@@ -214,6 +214,7 @@ describe('WaveSpeed models that follow their source video (fake WaveSpeed)', () 
         expect(j.state, JSON.stringify(j)).toBe('done');
         const settle = (await live.ctx.db.select().from(ledger).where(eq(ledger.jobId, r.id))).find(x => x.kind === 'settle');
         expect(Math.abs(settle!.amountUsd!)).toBeCloseTo(0.55 * 2, 6); // WaveSpeed's $0.55 × 2, not the estimate's 5 s × $0.08 × 2
+        expect(settle).toMatchObject({ vendor: 'wavespeed', estimated: false }); // the vendor's own number: actual
       } finally { await live.close(); }
     });
   });

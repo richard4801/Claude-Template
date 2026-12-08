@@ -33,7 +33,9 @@ export class PhotoBill {
     const sel = await this.ctx.images.selection(this.who.studioId, this.bv.override ?? null, this.bv.models ?? null).catch(() => null);
     return vendorOf(this.ctx, sel?.provider, sel?.model);
   }
-  add(usd: number) { this.spent += Math.max(0, usd); }
+  /** Whether every cost added is what the vendor reported it charged (else the action settles marked estimated). */
+  private allActual = true;
+  add(usd: number, actual = false) { this.spent += Math.max(0, usd); if (!actual) this.allActual = false; }
   waste(usd: number) { this.wasted += Math.max(0, usd); }
   /** Images first recorded as wasted that the action keeps after all (a partial result): charged, not overhead. */
   keep(usd: number) { const k = Math.min(this.wasted, Math.max(0, usd)); this.wasted -= k; this.spent += k; }
@@ -42,8 +44,10 @@ export class PhotoBill {
   async finish() {
     if (this.done) return;
     this.done = true;
-    // The sum of the engine's per-photo prices (MUSE's price list for it): marked estimated.
-    if (this.holdTokens || this.spent > 0) await this.ctx.money.settle(this.who.studioId, this.who.id, this.refId, this.holdTokens, this.spent, this.note, { vendor: this.vendor, estimated: true });
+    // The vendor's own charges when it reported every one (marked actual); else the sum of the engine's per-photo prices
+    // (MUSE's price list for it), marked estimated.
+    if (this.holdTokens || this.spent > 0) await this.ctx.money.settle(this.who.studioId, this.who.id, this.refId, this.holdTokens, this.spent, this.note,
+      { vendor: this.vendor, estimated: !(this.allActual && this.spent > 0) });
     if (this.wasted > 1e-9) await this.ctx.money.overhead(this.who.studioId, this.wasted, `Photos that didn't finish · ${this.note}`);
   }
 

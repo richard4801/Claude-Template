@@ -10,6 +10,7 @@ import type { Ctx } from '../ctx.js';
 import { CREDIT_RE, errorText, outputUrl, ReplicateError, SAFETY_RE } from '../replicate/client.js';
 import { predictionError } from '../services/replicateVideo.js';
 import type { ProviderId } from './registry.js';
+import { falRequestCost } from '../money/actualCost.js';
 import { GENJUTSU_NO_ACCESS, MAGI_NO_ACCESS } from '../engines/purposes.js';
 export { MAGI_NO_ACCESS };
 
@@ -84,7 +85,9 @@ export class FalProvider implements VideoProvider {
         const t = errorText(body.detail ?? st.error ?? `status ${out.status}`);
         return { status: 'failed', error: new ReplicateError(t, SAFETY_RE.test(t) ? 'refused' : 'failed') };
       }
-      return { status: 'succeeded', url: body.video.url, billedSeconds: null, computeSec };
+      // fal's billed cost for the request (billing events), when the server's key may read billing.
+      const costUsd = await falRequestCost(this.fetchFn, this.ctx.config.FAL_PLATFORM_URL, this.ctx.config.FAL_KEY, (JSON.parse(id) as { id?: string }).id ?? '');
+      return { status: 'succeeded', url: body.video.url, billedSeconds: null, computeSec, costUsd };
     }
     if (st.status === 'FAILED' || st.error) { const t = errorText(st.error); return { status: 'failed', error: new ReplicateError(t, SAFETY_RE.test(t) ? 'refused' : 'failed') }; }
     return { status: 'running' };
