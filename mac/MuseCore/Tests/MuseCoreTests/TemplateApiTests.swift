@@ -140,7 +140,10 @@ final class TemplateApiTests: XCTestCase {
         }
         let w1 = try await member.wallet()
         // Older servers charged a fixed $0.12; pass-through servers settle to the exact cost (about $0.46 for 4 photos).
-        let charged = w0.usd - w1.usd
+        // Strict per-vendor money: the test server's photos bill no vendor, so they come from unassigned credit, which a
+        // member's `tokens` no longer counts. Measure across both.
+        let all = { (w: Wallet) in Double(w.tokens + (w.unassignedTokens ?? 0)) * w.tokenUsd }
+        let charged = all(w0) - all(w1)
         XCTAssertGreaterThan(charged, 0)
         XCTAssertLessThanOrEqual(charged, PhotoPricing.standard.shoot(count: shots.count) * 2 + 0.01)
         XCTAssertEqual(shots.reduce(0) { $0 + $1.cost }, charged, accuracy: 0.011 * Double(shots.count))

@@ -103,13 +103,14 @@ final class ApiServerTests: XCTestCase {
         await expect("owner_only") { _ = try await member.listMembers() }
         await expect("owner_only") { _ = try await member.sendTokens(TokenMove(userId: auth.user.id, tokens: 5)) }
 
-        // The owner sends 100 tokens ($1.00).
+        // The owner sends 100 tokens ($1.00) onto RunPod (strict per-vendor credit: a Viggle run is RunPod's, and
+        // unassigned credit pays for no vendor run).
         let ownerBefore = try await boss.wallet()
         XCTAssertTrue(ownerBefore.isOwner)
         let canSend = try XCTUnwrap(ownerBefore.tokensToSend)
         XCTAssertGreaterThanOrEqual(canSend, 100)
         await expect("over_allocation") { _ = try await boss.sendTokens(TokenMove(userId: auth.user.id, tokens: canSend + 1_000)) }
-        let sent = try await boss.sendTokens(TokenMove(userId: auth.user.id, tokens: 100, note: "Mac contract test"))
+        let sent = try await boss.sendTokens(TokenMove(userId: auth.user.id, tokens: 100, note: "Mac contract test", vendor: "runpod"))
         XCTAssertEqual(sent.member.tokens, 100)
         XCTAssertEqual(sent.member.email, email)
         XCTAssertEqual(try XCTUnwrap(sent.wallet.availableToSend), try XCTUnwrap(ownerBefore.availableToSend) - 1, accuracy: 1e-6)

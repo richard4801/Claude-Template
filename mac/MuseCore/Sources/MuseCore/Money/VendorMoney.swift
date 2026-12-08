@@ -202,7 +202,9 @@ public struct BalanceHistoryItem: Decodable, Sendable, Equatable, Identifiable {
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
-        at = c.v(.at, 0); kind = c.v(.kind, ""); vendor = c.o(.vendor); name = c.v(.name, vendor.map(VendorText.name) ?? "Unassigned")
+        // The server names unassigned credit's rows vendor "unassigned" (no vendor): read as nil.
+        let raw: String? = c.o(.vendor)
+        at = c.v(.at, 0); kind = c.v(.kind, ""); vendor = raw == "unassigned" ? nil : raw; name = c.v(.name, vendor.map(VendorText.name) ?? "Unassigned")
         usd = c.v(.usd, 0); cost = c.v(.cost, "actual"); jobId = c.o(.jobId); note = c.o(.note)
     }
 }

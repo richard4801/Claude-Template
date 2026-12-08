@@ -61,10 +61,12 @@ final class VendorMoneyTests: XCTestCase {
     func testHistory() throws {
         let h = try decode(BalanceHistory.self, """
         {"items":[{"id":"s1","at":5,"kind":"run","vendor":"replicate","name":"Replicate","usd":-0.18,"cost":"estimated","jobId":"j1","note":"Mirror selfie"},
-                  {"id":"s2","at":4,"kind":"transfer","vendor":null,"usd":0.5,"cost":"actual"}]}
+                  {"id":"s2","at":4,"kind":"transfer","vendor":null,"usd":0.5,"cost":"actual"},
+                  {"id":"s3","at":3,"kind":"transfer","vendor":"unassigned","name":"Unassigned","usd":0.5,"cost":"actual"}]}
         """)
         XCTAssertTrue(h.items[0].estimated)
         XCTAssertEqual(h.items[1].name, "Unassigned")
+        XCTAssertNil(h.items[2].vendor, "the server's \"unassigned\" is no vendor (the history says Studio)")
         XCTAssertEqual(try decode(BalanceHistory.self, "{}").items, [])
     }
 
