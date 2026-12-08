@@ -125,7 +125,7 @@ describe('WaveSpeed against a FAKE WaveSpeed', () => {
     const mc = p.models.find(m => m.ref === 'alibaba/happywan/motion-control')!;
     expect(mc.analysis.kind).toBe('video');
     expect(swapFit({ analysis: mc.analysis, kind: 'video' }).capable).toBe(true);
-    expect(p.models.find(m => m.ref === R2V)!.price).toEqual({ basis: 'per_second', costUsd: 0.08, source: 'provider' });
+    expect(p.models.find(m => m.ref === R2V)!.price).toEqual({ basis: 'per_second', costUsd: 0.08, source: 'provider', from: 'quote' });
     // Listed by its id only: the curated name, else one made from the id.
     expect(p.models.find(m => m.ref === R2V)!.name).toBe('MAGI-2 · Reference to Video');
     expect(p.models.find(m => m.ref === 'bytedance/seedance-2.5/image-to-video')!.name).toBe('Seedance 2.5 · Image to Video');

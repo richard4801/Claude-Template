@@ -78,7 +78,7 @@ describe('WaveSpeed models that follow their source video (fake WaveSpeed)', () 
         const sub = url.replace(/^\/api\/v3/, '');
         if (sub === '/balance') return json(200, { code: 200, message: 'success', data: { balance: 20 } });
         if (sub === '/models') return json(200, { code: 200, message: 'success', data: Object.entries(SCHEMAS).map(([id, s]) => ({ model_id: id, name: id, base_price: 0.38,
-          type: id === R2V ? 'reference-to-video' : 'video-to-video', description: '', api_schema: { api_schemas: [{ type: 'model_run', request_schema: s }] } })) });
+          type: id === R2V ? 'reference-to-video' : id === MC ? 'motion-control' : 'video-to-video', description: '', api_schema: { api_schemas: [{ type: 'model_run', request_schema: s }] } })) });
         // The quote can't measure a placeholder video: it prices the 2 s minimum (the bug: "$0.38 per run").
         if (sub === '/model/price') return json(200, { code: 200, message: 'success', data: { price: body.model_id === R2V ? 0.08 * Number(body.input?.duration ?? 5) : 0.38, discounted_price: body.model_id === R2V ? 0.08 * Number(body.input?.duration ?? 5) : 0.38, currency: 'USD' } });
         if (sub === '/billings/search') {
