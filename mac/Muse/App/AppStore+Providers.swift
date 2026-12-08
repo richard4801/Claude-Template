@@ -276,6 +276,32 @@ extension AppStore {
         }
     }
 
+    /// Turn on (bundle 49): an added model that's off for a reason, switched on from its provider's browser. A refusal
+    /// stays in the inspector in the server's words (no price, needs setting up).
+    func turnOnCustomModel(_ c: ProviderCustomModel) {
+        let s = providersState
+        guard let api = providersAPI, !s.busy else { return }
+        s.busy = true
+        s.inspectorError = nil
+        Task {
+            defer { s.busy = false }
+            do {
+                let saved = try await api.updateCustomModel(c.id, enabled: true, displayName: nil)
+                if let j = s.customs.firstIndex(where: { $0.id == saved.id }) { s.customs[j] = saved }
+                await loadProviders()
+                await loadEngines(force: true)
+            } catch {
+                s.inspectorError = ProviderText.turnOnMessage(error)
+            }
+        }
+    }
+
+    /// "In Your models": back to the Providers page with this model selected.
+    func showInYourModels(_ c: ProviderCustomModel) {
+        closeProviderBrowser()
+        selectCustomModel(c.id)
+    }
+
     func renameCustomModel(_ c: ProviderCustomModel, to name: String) {
         guard let api = providersAPI else { return }
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)

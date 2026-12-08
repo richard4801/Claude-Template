@@ -62,6 +62,11 @@ extension SnapshotRunner {
             ("providers", { store.openSettings(.providers) }),
             ("providers_model", { store.openSettings(.providers); store.selectCustomModel(wavespeedSeedance()) }),
             ("providers_browse", { browse(wave, search: "magi", select: "sand-ai/magi-2/video-to-video", uses: ["swap"]) }),
+            // Bundle 49: an added model's own controls in its provider's browser (on; needs setup; off with no price).
+            ("providers_browse_added", { browse(wave, search: "seedance", select: "bytedance/seedance-v1-pro-t2v-1080p", uses: []) }),
+            ("providers_browse_added_setup", { browse(wave, search: "hunyuan", select: "wavespeed-ai/hunyuan-custom-ref2v", uses: []) }),
+            ("providers_browse_added_no_price", { state.overlay = "added_no_price"
+                browse(wave, search: "seedance", select: "bytedance/seedance-v1-pro-t2v-1080p", uses: []) }),
             ("providers_browse_all", { browse(wave, search: "", select: "google/veo3.1", uses: ["shot"]) }),
             ("providers_add", { store.openSettings(.providers); store.openProviderForm() }),
             ("providers_add_key", { store.openSettings(.providers); store.openProviderForm(); store.pickProviderKind("wavespeed") }),

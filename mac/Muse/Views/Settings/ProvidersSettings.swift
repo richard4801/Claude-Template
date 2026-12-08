@@ -244,6 +244,68 @@ struct CustomModelInspector: View {
     }
 }
 
+/// Bundle 49 (owner 2026-12-08): an added model's own controls in its provider's browser, so Remove model is where the
+/// owner looks. Status ("Added · on"), its switch, why it's off and Turn on, Use for, Rename, Remove, and the way to Your
+/// models. WaveSpeed models that follow the source video are priced per second since prod 361f342; ones added before keep
+/// their old price (or none) until removed and added again, hence Remove model in reach here.
+struct AddedModelControls: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.theme) private var t
+    var model: ProviderCustomModel
+    @State private var renaming = false
+    @State private var newName = ""
+    @State private var removing = false
+
+    var body: some View {
+        // Review only: the switched-off-without-a-price state (models added before per-second pricing look like this).
+        let c = SnapshotRunner.state.overlay == "added_no_price" ? { var x = model; x.price = nil; x.enabled = false; return x }() : model
+        let s = store.providersState
+        let reason = ProviderText.offReason(c)
+        VStack(alignment: .leading, spacing: Space.s4) {
+            HStack(spacing: Space.s3) {
+                Text(ProviderText.addedStatus(c)).scaled(t.scale.label, c.enabled ? t.roles.positive : t.roles.ink2)
+                Spacer(minLength: Space.s2)
+                if reason == nil {
+                    RSwitch(label: "Use \(c.shownName)", isOn: Binding(get: { c.enabled }, set: { store.setCustomModelEnabled(c, on: $0) }))
+                }
+            }
+            if let reason {
+                VStack(alignment: .leading, spacing: Space.s2) {
+                    Text(reason).scaled(t.scale.caption, t.roles.caution).fixedSize(horizontal: false, vertical: true)
+                    if c.needsSetup {
+                        ForEach(c.setup, id: \.self) { Text($0).scaled(t.scale.caption, t.roles.ink2).fixedSize(horizontal: false, vertical: true) }
+                    }
+                    RButton(s.busy ? "Turning on…" : "Turn on", kind: .action, small: true, off: s.busy) { store.turnOnCustomModel(c) }
+                }
+            }
+            if let e = s.inspectorError { InlineNotice(e, tone: .caution) }
+            // Kept near the top so they're in view in an 800 pt window (run 770).
+            HStack(spacing: Space.s3) {
+                RButton("Rename", kind: .quiet, small: true) { newName = c.displayName; renaming = true }
+                RButton("Remove model", kind: .danger, small: true) { removing = true }
+            }
+            // In view in an 800 pt window, above the list of modes (review run 48067828199).
+            LinkText("In Your models") { store.showInYourModels(c) }
+                .help("Back to Providers with \(c.shownName) selected")
+                .padding(.top, -Space.s2)
+            if !c.uses.isEmpty { UseForList(uses: c.uses, busy: false) { use, on in store.setModelUse(c, use: use, on: on) } }
+        }
+        .alert("Rename model", isPresented: $renaming) {
+            TextField("Name", text: $newName)
+            Button("Rename") { store.renameCustomModel(c, to: newName) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The name you see in the model pickers.")
+        }
+        .confirmationDialog("Remove \(c.shownName)?", isPresented: $removing) {
+            Button("Remove model", role: .destructive) { store.removeCustomModel(c) }
+            Button("Keep", role: .cancel) {}
+        } message: {
+            Text("It leaves every model picker. You can add it again from its provider.")
+        }
+    }
+}
+
 // MARK: A provider's model browser
 
 /// Search, Image / Video, the provider's live model list, and the selected model's inspector beside it.
@@ -366,14 +428,12 @@ struct CatalogInspector: View {
                 if let d = m.description, !d.isEmpty {
                     Text(d).scaled(t.scale.body, t.roles.ink2).lineLimit(3).fixedSize(horizontal: false, vertical: true).help(d)
                 }
-                if !m.ready {
+                if !m.ready && added == nil { // once added, its own controls say why it's off
                     Text("Needs a setting MUSE can't fill in yet (\(m.missing.joined(separator: ", "))). It's added switched off.")
                         .scaled(t.scale.caption, t.roles.caution).fixedSize(horizontal: false, vertical: true)
                 }
                 if let c = added {
-                    if !c.uses.isEmpty { UseForList(uses: c.uses, busy: false) { use, on in store.setModelUse(c, use: use, on: on) } }
-                    if let e = s.inspectorError { InlineNotice(e, tone: .caution) }
-                    Text("Added. Its uses are saved as you tick them.").scaled(t.scale.caption, t.roles.ink2)
+                    AddedModelControls(model: c)
                 } else {
                     // The primary, in view above the list of modes (run 770), saying what it adds: "Add for Swap".
                     let shown: [ProviderUse] = m.uses.map { (u: ProviderUse) -> ProviderUse in var x = u; x.on = s.pendingUses.contains(u.use) && u.capable; return x }
