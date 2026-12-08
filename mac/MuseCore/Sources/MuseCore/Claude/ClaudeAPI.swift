@@ -513,3 +513,11 @@ public final class HTTPClaudeAPI: ClaudeAPI, @unchecked Sendable {
         #endif
     }
 }
+
+extension HTTPClaudeAPI: ClaudeMembersAPI {
+    /// PATCH /v1/claude/settings {membersEnabled, membersModel}.
+    public func setMembersClaude(_ patch: ClaudeMembersPatch) async throws -> ClaudeStatus {
+        let data = try await send(request("PATCH", "v1/claude/settings", body: try JSONEncoder().encode(patch)))
+        return try decoder.decode(ClaudeStatus.self, from: data)
+    }
+}

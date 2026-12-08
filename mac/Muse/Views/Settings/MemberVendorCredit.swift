@@ -38,11 +38,15 @@ struct MemberVendorCredit: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(m.shortName)'s credit").scaled(t.scale.heading, t.roles.ink)
                     Text("\(Pricing.money(m.usd)) in all · \(Pricing.money(unassigned)) unassigned").monospacedDigit().scaled(t.scale.caption, t.roles.ink2)
+                    if unassigned > 0.004 {
+                        Text("Unassigned credit isn't spendable until you move it onto a vendor (From unassigned).")
+                            .scaled(t.scale.caption, t.roles.ink2).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 VStack(spacing: 0) {
                     ForEach(m.vendors) { v in vendorRow(v, selected: v.vendor == vendor) }
                     if m.vendors.isEmpty {
-                        Text("No credit on a vendor yet. Their runs use unassigned credit.").scaled(t.scale.caption, t.roles.ink2)
+                        Text("No credit on a vendor yet, so they can't run anything.").scaled(t.scale.caption, t.roles.ink2)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, Space.s2)
                     }
                 }

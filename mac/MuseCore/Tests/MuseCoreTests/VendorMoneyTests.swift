@@ -40,7 +40,8 @@ final class VendorMoneyTests: XCTestCase {
         XCTAssertEqual(m.vendors.first?.leftUsd, 7.5)
         XCTAssertEqual(m.vendors.first?.capPerDayUsd, 2)
         XCTAssertEqual(m.unassigned.leftTokens, 490)
-        XCTAssertEqual(v.sidebarLabel, "$12.40 left")
+        XCTAssertEqual(v.sidebarLabel, "$7.50 left", "strict: only vendor credit is spendable, never the $4.90 unassigned")
+        XCTAssertEqual(VendorText.spendable(m), 7.5)
     }
 
     func testMemberOldAndNewServers() throws {
@@ -111,5 +112,35 @@ final class VendorMoneyTests: XCTestCase {
         if case .owner(let o) = try await api.balances(fresh: false) {
             XCTAssertEqual(o.total.missing, ["Replicate", "Anthropic"])
         } else { XCTFail("demo signs in as the owner") }
+    }
+
+    // MARK: Members' Claude
+
+    func testMembersInAppDecoding() throws {
+        let old = try decode(ClaudeStatus.self, #"{"connectorUrl":"https://x/mcp"}"#)
+        XCTAssertNil(old.membersInApp, "older servers don't send it; the switch stays hidden")
+        let s = try decode(ClaudeStatus.self, #"{"connectorUrl":"u","membersInApp":{"enabled":true,"available":true,"model":"claude-opus-5-5","creditUsd":3.5}}"#)
+        XCTAssertEqual(s.membersInApp?.model, "claude-opus-5-5")
+        XCTAssertEqual(s.membersInApp?.creditUsd, 3.5)
+        let bare = try decode(ClaudeStatus.self, #"{"connectorUrl":"u","membersInApp":{"enabled":false,"available":true}}"#)
+        XCTAssertEqual(bare.membersInApp?.model, "claude-sonnet-5-5", "the Sonnet tier by default")
+    }
+
+    func testMembersPatchBody() throws {
+        func json(_ p: ClaudeMembersPatch) throws -> String { String(data: try JSONEncoder().encode(p), encoding: .utf8) ?? "" }
+        XCTAssertEqual(try json(ClaudeMembersPatch(enabled: true)), #"{"membersEnabled":true}"#)
+        XCTAssertEqual(try json(ClaudeMembersPatch(model: .some(nil))), #"{"membersModel":null}"#, "null = back to Sonnet")
+        XCTAssertEqual(try json(ClaudeMembersPatch(model: .some("claude-opus-5-5"))), #"{"membersModel":"claude-opus-5-5"}"#)
+    }
+
+    func testDemoMembersClaude() async throws {
+        let api = FakeClaudeAPI()
+        let on = try await api.setMembersClaude(ClaudeMembersPatch(enabled: true, model: .some("claude-haiku-5-5")))
+        XCTAssertEqual(on.membersInApp?.enabled, true)
+        XCTAssertEqual(on.membersInApp?.model, "claude-haiku-5-5")
+        let back = try await api.setMembersClaude(ClaudeMembersPatch(model: .some(nil)))
+        XCTAssertEqual(back.membersInApp?.model, "claude-sonnet-5-5")
+        do { _ = try await api.setMembersClaude(ClaudeMembersPatch(model: .some("gpt-4"))); XCTFail("not a Claude model") }
+        catch let e as ApiError { XCTAssertEqual(e.code, "bad_request") }
     }
 }

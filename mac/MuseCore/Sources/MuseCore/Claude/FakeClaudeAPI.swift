@@ -10,6 +10,8 @@ public final class FakeClaudeAPI: ClaudeAPI, @unchecked Sendable {
     private var listeners: [UUID: AsyncStream<ClaudeLiveEvent>.Continuation] = [:]
     private var counter = 0
     private var fallback = ClaudeApiFallback(available: true, enabled: false)
+    /// Members' Claude in the app (per-vendor money): off until the owner switches it on.
+    private var membersInApp = ClaudeMembersInApp(enabled: false, available: true)
     private var info = ClaudeCodeInfo()
     private var lastBeat: Double = 0
 
@@ -54,10 +56,12 @@ public final class FakeClaudeAPI: ClaudeAPI, @unchecked Sendable {
     // MARK: ClaudeAPI
 
     public func status() async throws -> ClaudeStatus {
-        locked {
-            ClaudeStatus(mac: ClaudeMacStatus(online: now() - lastBeat < 45_000, claudeCode: info,
-                                              answeringTurn: turns.values.first { $0.state == "running" }?.id),
-                         apiFallback: fallback, connectorUrl: "\(base)/mcp", openInClaudeUrl: "https://claude.ai/new")
+        locked { () -> ClaudeStatus in
+            var s = ClaudeStatus(mac: ClaudeMacStatus(online: now() - lastBeat < 45_000, claudeCode: info,
+                                                      answeringTurn: turns.values.first { $0.state == "running" }?.id),
+                                 apiFallback: fallback, connectorUrl: "\(base)/mcp", openInClaudeUrl: "https://claude.ai/new")
+            s.membersInApp = membersInApp
+            return s
         }
     }
 
@@ -479,5 +483,20 @@ public enum ClaudeDemoScript {
             j(.object(["type": .string("result"), "subtype": .string("success"), "is_error": .bool(false), "result": .string(outro), "session_id": .string(sid),
                        "total_cost_usd": .number(0)])),
         ]
+    }
+}
+
+extension FakeClaudeAPI: ClaudeMembersAPI {
+    public func setMembersClaude(_ patch: ClaudeMembersPatch) async throws -> ClaudeStatus {
+        if let m = patch.model, let id = m, !ClaudeMembersInApp.models.contains(where: { $0.id == id }) {
+            throw ApiError("bad_request", "That isn't a Claude model MUSE offers")
+        }
+        locked { () -> Void in
+            if let e = patch.enabled { membersInApp.enabled = e }
+            if let m = patch.model { membersInApp.model = m ?? ClaudeMembersInApp.defaultModel }
+        }
+        let s = try await status()
+        emit(.status(s))
+        return s
     }
 }

@@ -464,7 +464,12 @@ struct BalanceBox: View {
                 } else {
                     let usd = store.memberTotalUsd ?? store.creditUsd
                     Text(Pricing.money(usd)).monospacedDigit().scaled(t.scale.title, ink)
-                    Text("About \(Pricing.videosLeft(usd)) Draft videos").scaled(t.scale.caption, ink2)
+                    // Strict per-vendor credit: unassigned is apart from the total, never in it.
+                    if let u = store.memberUnassignedUsd {
+                        Text("\(Pricing.money(u)) unassigned").monospacedDigit().scaled(t.scale.caption, ink2)
+                    } else {
+                        Text("About \(Pricing.videosLeft(usd)) Draft videos").scaled(t.scale.caption, ink2)
+                    }
                 }
             }
             .padding(.horizontal, 10)

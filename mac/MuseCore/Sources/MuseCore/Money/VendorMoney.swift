@@ -51,7 +51,7 @@ public enum BalancesView: Decodable, Sendable, Equatable {
     /// The sidebar's line: the server's label for a member; for the owner the readable total plus how many can't be read.
     public var sidebarLabel: String {
         switch self {
-        case .member(let m): return m.total.label.isEmpty ? Pricing.money(m.total.usd) + " left" : m.total.label
+        case .member(let m): return Pricing.money(VendorText.spendable(m)) + " left"
         case .owner(let o): return VendorText.ownerTotal(o.total)
         }
     }
@@ -270,6 +270,11 @@ public enum VendorText {
     ]
     public static let ids = ["replicate", "fal", "higgsfield", "wavespeed", "muapi", "runpod", "anthropic", "assemblyai", "gemini"]
     public static func name(_ id: String) -> String { names[id] ?? id.prefix(1).uppercased() + id.dropFirst() }
+
+    /// Strict per-vendor credit (owner 2026-12-08): unassigned credit pays for nothing until it's on a vendor.
+    public static let unassignedNote = "Not spendable until the studio owner assigns it to a provider"
+    /// What a member can spend: their vendor credit only (never the unassigned part).
+    public static func spendable(_ m: MemberBalances) -> Double { m.vendors.reduce(0) { $0 + $1.leftUsd } }
 
     /// The owner's sidebar total: "$20.75" or "$20.75 · 2 not readable".
     public static func ownerTotal(_ t: OwnerBalances.Total) -> String {

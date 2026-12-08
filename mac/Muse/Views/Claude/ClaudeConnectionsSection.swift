@@ -9,6 +9,7 @@ struct ClaudeConnectionsSection: View {
     @ObservedObject var service: ClaudeCodeService = .shared
     @State private var copied = false
     @State private var savingFallback = false
+    @State private var savingMembers = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s2) {
@@ -51,6 +52,33 @@ struct ClaudeConnectionsSection: View {
                 .disabled(savingFallback || service.status?.apiFallback.available != true)
             }
             .padding(.top, Space.s3)
+
+            // Per-vendor money (2026-12-08): members' Claude runs on the studio's key and is paid from each member's
+            // Anthropic credit (Members → By vendor).
+            if let mi = service.status?.membersInApp {
+                SettingRow("Members can use Claude in the app", hint: mi.available
+                           ? "On the studio's Anthropic key. Each member pays from their Anthropic credit, which you add under Members."
+                           : "Needs ANTHROPIC_API_KEY on the server.") {
+                    RSwitch(label: "Members can use Claude in the app", isOn: Binding(get: { mi.enabled }, set: { on in
+                        savingMembers = true
+                        Task { await service.setMembersClaude(ClaudeMembersPatch(enabled: on)); savingMembers = false }
+                    }))
+                    .disabled(savingMembers || !mi.available)
+                }
+                .padding(.top, Space.s2)
+                SettingRow("Model for members", hint: "Sonnet unless you pick another. Each turn costs what the model's usage costs.") {
+                    Picker("Model for members", selection: Binding(get: { mi.model }, set: { id in
+                        savingMembers = true
+                        let pick: String? = id == ClaudeMembersInApp.defaultModel ? nil : id
+                        Task { await service.setMembersClaude(ClaudeMembersPatch(model: .some(pick))); savingMembers = false }
+                    })) {
+                        ForEach(ClaudeMembersInApp.models, id: \.id) { Text($0.label).tag($0.id) }
+                        if !ClaudeMembersInApp.models.contains(where: { $0.id == mi.model }) { Text(mi.model).tag(mi.model) }
+                    }
+                    .labelsHidden().fixedSize()
+                    .disabled(savingMembers || !mi.enabled)
+                }
+            }
 
             SectionTitle("Add MUSE to Claude")
             Text("Use MUSE from the Claude apps on your phone and desktop, on your Claude plan.")

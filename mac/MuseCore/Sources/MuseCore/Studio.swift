@@ -80,8 +80,8 @@ public struct Member: Codable, Hashable, Sendable, Identifiable {
     public var createdAt: Int64
     /// The models the owner handed this member (member privacy, 2026-11-28); [] for owners and older servers.
     public var assignedModels: [AssignedModel]
-    /// Per-vendor money (2026-12-08): credit the owner put on each vendor, and what's not on any vendor yet. `tokens` and
-    /// `usd` include both. Older servers: [] and all of `tokens`.
+    /// Per-vendor money (2026-12-08): credit the owner put on each vendor, and what's not on any vendor yet (strict: not
+    /// spendable until assigned). `tokens` and `usd` include both. Older servers: [] and all of `tokens`.
     public var vendors: [MemberVendor]
     public var unassignedTokens: Int
 

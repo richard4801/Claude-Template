@@ -25,14 +25,21 @@ extension AppStore {
     var sidebarTotal: (text: String, help: String?)? {
         switch balancesView {
         case .owner(let o)?: return (VendorText.ownerTotal(o.total), VendorText.ownerTotalHelp(o.total))
-        case .member(let m)?: return (Pricing.money(m.total.usd), nil)
+        case .member(let m)?:
+            let u = m.unassigned.leftUsd
+            return (Pricing.money(VendorText.spendable(m)), u > 0.004 ? "\(Pricing.money(u)) unassigned · \(VendorText.unassignedNote)" : nil)
         case nil: return nil
         }
     }
 
-    /// A member's total left (vendor credit + unassigned), from GET /v1/balances.
+    /// A member's spendable total (vendor credit only; unassigned isn't spendable), from GET /v1/balances.
     var memberTotalUsd: Double? {
-        if case .member(let m)? = balancesView { return m.total.usd }
+        if case .member(let m)? = balancesView { return VendorText.spendable(m) }
+        return nil
+    }
+    /// A member's unassigned credit, shown apart from the total.
+    var memberUnassignedUsd: Double? {
+        if case .member(let m)? = balancesView, m.unassigned.leftUsd > 0.004 { return m.unassigned.leftUsd }
         return nil
     }
 

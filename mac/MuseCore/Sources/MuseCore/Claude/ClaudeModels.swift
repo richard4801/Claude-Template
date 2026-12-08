@@ -398,9 +398,37 @@ public struct ClaudeApiFallback: Codable, Hashable, Sendable {
     public var usable: Bool { available && enabled }
 }
 
+/// Members' Claude in the app (per-vendor money, 2026-12-08): on the studio's key, paid from each member's Anthropic credit.
+public struct ClaudeMembersInApp: Codable, Hashable, Sendable {
+    /// The owner switched it on.
+    public var enabled: Bool
+    /// The server has an Anthropic key to run it on.
+    public var available: Bool
+    /// The members' model (the Sonnet tier when the owner hasn't picked one).
+    public var model: String
+    /// A member's own Anthropic credit (member view only).
+    public var creditUsd: Double?
+    public static let defaultModel = "claude-sonnet-5-5"
+    public init(enabled: Bool = false, available: Bool = false, model: String = ClaudeMembersInApp.defaultModel, creditUsd: Double? = nil) {
+        self.enabled = enabled; self.available = available; self.model = model; self.creditUsd = creditUsd
+    }
+    enum CodingKeys: String, CodingKey { case enabled, available, model, creditUsd }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        enabled = c.v(.enabled, false); available = c.v(.available, false)
+        model = c.v(.model, Self.defaultModel); creditUsd = c.o(.creditUsd)
+    }
+    /// The picker's choices: the Sonnet tier first (the default).
+    public static let models: [(id: String, label: String)] = [
+        ("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-opus-5-5", "Opus 5.5"), ("claude-haiku-5-5", "Haiku 5.5"),
+    ]
+}
+
 public struct ClaudeStatus: Codable, Hashable, Sendable {
     public var mac: ClaudeMacStatus
     public var apiFallback: ClaudeApiFallback
+    /// nil on servers before 2026-12-08.
+    public var membersInApp: ClaudeMembersInApp?
     /// <base>/mcp: what the owner pastes into claude.ai → Settings → Connectors.
     public var connectorUrl: String
     public var openInClaudeUrl: String?
@@ -412,14 +440,33 @@ public struct ClaudeStatus: Codable, Hashable, Sendable {
         self.openInClaudeUrl = openInClaudeUrl
     }
 
-    private enum K: String, CodingKey { case mac, apiFallback, connectorUrl, openInClaudeUrl }
+    private enum K: String, CodingKey { case mac, apiFallback, connectorUrl, openInClaudeUrl, membersInApp }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         mac = (try? c.decodeIfPresent(ClaudeMacStatus.self, forKey: .mac)) ?? ClaudeMacStatus()
         apiFallback = (try? c.decodeIfPresent(ClaudeApiFallback.self, forKey: .apiFallback)) ?? ClaudeApiFallback()
         connectorUrl = (try? c.decodeIfPresent(String.self, forKey: .connectorUrl)) ?? ""
         openInClaudeUrl = try? c.decodeIfPresent(String.self, forKey: .openInClaudeUrl)
+        membersInApp = try? c.decodeIfPresent(ClaudeMembersInApp.self, forKey: .membersInApp)
     }
+}
+
+/// PATCH /v1/claude/settings for members' Claude: only the fields set go. `model: .some(nil)` sends null (the Sonnet tier).
+public struct ClaudeMembersPatch: Encodable, Sendable, Equatable {
+    public var enabled: Bool?
+    public var model: String??
+    public init(enabled: Bool? = nil, model: String?? = nil) { self.enabled = enabled; self.model = model }
+    enum CodingKeys: String, CodingKey { case membersEnabled, membersModel }
+    public func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(enabled, forKey: .membersEnabled)
+        if let m = model { try c.encode(m, forKey: .membersModel) }
+    }
+}
+
+/// Owner: switch members' Claude on or off and pick their model.
+public protocol ClaudeMembersAPI: Sendable {
+    func setMembersClaude(_ patch: ClaudeMembersPatch) async throws -> ClaudeStatus
 }
 
 public struct ClaudeHeartbeat: Codable, Hashable, Sendable {

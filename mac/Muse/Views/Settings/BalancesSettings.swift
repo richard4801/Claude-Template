@@ -52,7 +52,7 @@ private struct OwnerBalancesView: View {
             FigureRow(figures: [
                 ("On your vendors", Pricing.money(o.total.usd), o.total.complete ? "Read live from each vendor" : VendorText.ownerTotal(o.total)),
                 ("Given to members", Pricing.money(given), "On vendors"),
-                ("Members' unassigned", Pricing.money(o.membersUnassignedUsd), "Pays for any run until you assign it"),
+                ("Members' unassigned", Pricing.money(o.membersUnassignedUsd), "Not spendable until you assign it · Members → By vendor"),
             ])
             SectionTitle("Vendors") {
                 RButton(refreshing ? "Checking…" : "Check again", kind: .plain, small: true, off: refreshing) {
@@ -127,10 +127,8 @@ private struct MemberBalancesView: View {
     var body: some View {
         let m = balances
         VStack(alignment: .leading, spacing: 0) {
-            FigureRow(figures: [
-                ("Left to spend", Pricing.money(m.total.usd), "Across every vendor"),
-                ("Unassigned", Pricing.money(m.unassigned.leftUsd), "Pays for any run"),
-            ])
+            // Strict per-vendor credit (owner 2026-12-08): only vendor credit is spendable; unassigned is one quiet line.
+            FigureRow(figures: [("Left to spend", Pricing.money(VendorText.spendable(m)), "Across your vendors")])
             SectionTitle("Your credit")
             HStack(spacing: Space.s4) {
                 Text("Vendor").frame(maxWidth: .infinity, alignment: .leading)
@@ -150,8 +148,12 @@ private struct MemberBalancesView: View {
                 row(v.name, loaded: v.loadedUsd, spent: v.spentUsd, held: v.heldUsd, left: v.leftUsd,
                     today: v.capPerDayUsd.map { "\(Pricing.money(v.todayUsd)) of \(Pricing.money($0))" } ?? Pricing.money(v.todayUsd))
             }
-            row("Unassigned", loaded: nil, spent: m.unassigned.spentUsd, held: m.unassigned.heldUsd, left: m.unassigned.leftUsd, today: nil)
-            Text("The studio owner adds credit for each vendor. A run spends its vendor's credit first, then unassigned credit.")
+            if m.unassigned.leftUsd > 0.004 {
+                Text("\(Pricing.money(m.unassigned.leftUsd)) unassigned · \(VendorText.unassignedNote)")
+                    .monospacedDigit().scaled(t.scale.caption, t.roles.ink2).fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Space.s3).padding(.top, Space.s3)
+            }
+            Text("The studio owner adds credit for each vendor. A run spends only its own vendor's credit.")
                 .scaled(t.scale.caption, t.roles.ink2).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 620, alignment: .leading)
                 .padding(.top, Space.s4)
