@@ -780,6 +780,14 @@ export function presetError(pr: ProviderPreset, status: number, text: string) {
   return note(e, { detail: text, stage: 'submit', provider: pr.kind });
 }
 
+/** The kind of a model whose provider type isn't in the preset's map, from words in its type and id; else unknown. */
+export function kindFromWords(text: string): Kind | undefined {
+  const t = text.toLowerCase();
+  if (/video|motion|animate|extend|lip-?sync|avatar|talking/.test(t)) return 'video';
+  if (/image|photo|portrait|upscal/.test(t)) return 'image';
+  return undefined;
+}
+
 export class GenericAdapter implements ProviderAdapter {
   readonly kind: ProviderKind; readonly label: string; readonly keyHint: string; readonly keyUrl: string;
   private g: GenericSpec;
@@ -823,7 +831,10 @@ export class GenericAdapter implements ProviderAdapter {
       const j = r?.ok ? await r.json().catch(() => null) : null;
       const items = j && this.open(j).ok ? at(j, L.itemsAt) : null;
       live = (Array.isArray(items) ? items : []).map((m: any) => {
-        const id = at(m, L.idAt), kind = L.typeMap[String(at(m, L.typeAt) ?? '').toLowerCase()];
+        const id = at(m, L.idAt), type = String(at(m, L.typeAt) ?? '').toLowerCase();
+        // A type the map doesn't name (WaveSpeed adds new ones, e.g. "motion-control", "video-extend"): read the kind from
+        // the type or id words, so a new model shows up instead of being dropped (owner 2026-12-08: Motion Control missing).
+        const kind: Kind | undefined = L.typeMap[type] ?? kindFromWords(`${type} ${typeof id === 'string' ? id : ''}`);
         const holder = L.schemasAt ? (at(m, L.schemasAt) as any[] | undefined)?.find(x => !L.whereAt || at(x, L.whereAt) === L.whereIs) : m;
         // A list that names a model by its id only (WaveSpeed: name = model_id): the curated name, else one made from the id.
         const curatedName = this.g.curated.find(c => c.id === id)?.name;
