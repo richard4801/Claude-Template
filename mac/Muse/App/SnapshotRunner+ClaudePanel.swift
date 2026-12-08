@@ -55,6 +55,15 @@ extension SnapshotRunner {
             capture(dir.appendingPathComponent("mac_\(theme.rawValue)_claude_panel_thinking.png"))
             service.orbEvent(.done(ok: true, error: nil, model: nil))
             try? await Task.sleep(for: .seconds(0.5))
+            // Bundle 51: the panel as a member sees it, with members' Claude off, then a turn refused for Anthropic credit.
+            for (name, flag) in [("member_off", "off"), ("member_credit", "credit")] {
+                state.memberChat = flag
+                try? await Task.sleep(for: .seconds(1.0))
+                store.toast = nil
+                lines.append("INFO claude_panel_\(name) 1280x800 \(theme.rawValue)")
+                capture(dir.appendingPathComponent("mac_\(theme.rawValue)_claude_panel_\(name).png"))
+            }
+            state.memberChat = nil
         }
         store.oneClaude.open = wasOpen
         store.setSwapVariant(.classic)

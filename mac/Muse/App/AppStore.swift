@@ -50,12 +50,13 @@ enum ShootState { case idle, busy, done }
 enum GalleryTab { case tests, final }
 /// Settings (owner-approved redesign 2026-11-09, plans/settings-redesign.md): six sections and a hidden Advanced.
 enum SettingsSection: String, CaseIterable {
-    case account, studio, members, spending, providers, apps, advanced
+    case account, studio, members, balances, spending, providers, apps, advanced
     var title: String {
         switch self {
         case .account: return "Account"
         case .studio: return "Studio"
         case .members: return "Members"
+        case .balances: return "Balances"
         case .spending: return "AI & spending"
         case .providers: return "Providers"
         case .apps: return "Apps & devices"
@@ -69,6 +70,7 @@ enum SettingsSection: String, CaseIterable {
         case .account: return "You, how MUSE looks, and when it tells you things."
         case .studio: return "How new videos and photos start, the studio's prompts, and archived models."
         case .members: return "Who works in the studio, what each person can spend, and invitations."
+        case .balances: return "Money on each AI vendor: what's there, who has credit on it, and where it went."
         case .spending: return "Your balance, spend caps and the models behind each quality."
         case .providers: return "Your own accounts with AI providers. Their models join the AI Suite's model picker."
         case .apps: return "Claude, Blender and your phone working with MUSE."
@@ -78,6 +80,7 @@ enum SettingsSection: String, CaseIterable {
 
     /// Members see Account, Studio and AI & spending.
     var ownerOnly: Bool { self == .members || self == .providers || self == .apps || self == .advanced }
+    // Balances (per-vendor money, 2026-12-08) is for both: the owner's vendor accounts, or a member's credit.
 }
 
 enum PostTab: Hashable { case scheduled, posted }
@@ -246,6 +249,10 @@ final class AppStore {
     var wallet: Wallet?
     /// Owner only: the studio's people, settings and image engine.
     var members: [Member] = []
+    /// Per-vendor money (2026-12-08): Settings → Balances and the sidebar total (GET /v1/balances), and its history.
+    var balancesView: BalancesView?
+    var balanceHistory: [BalanceHistoryItem] = []
+    var balancesError: String?
     /// Member privacy: the owner's Mine / Everyone per screen (remembered on this Mac; Mine when never set).
     var ownerScopes: [OwnerScope.Screen: OwnerScope] = [:]
     var studioSettings: StudioSettings?
@@ -718,6 +725,10 @@ final class AppStore {
         if e.code == "offline" { offlineMessage = e.message }
         if e.endsSession {
             endSession(e.friendlyMessage)
+        } else if let line = VendorText.refusal(e, vendor: e.vendor, isMember: isMember) {
+            // Per-vendor money: "Not enough WaveSpeed credit · ask the studio owner to add more" (members), the room
+            // left on a vendor (owner), a member's vendor day limit or Claude switched off: the plain line.
+            showToast(line)
         } else if e.code == "insufficient_balance" && !isMember {
             showToast(e.friendlyMessage, action: "Credit") { [weak self] in self?.go(.credits) }
         } else if isMember && ["not_found", "http_404"].contains(e.code) && [.profile, .result].contains(screen) {

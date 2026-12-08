@@ -777,23 +777,28 @@ extension AppStore {
     }
 
     /// Send credit: dollars in the UI, whole tokens ($0.01) on the wire, rounded to the nearest cent.
-    func sendCredit(to m: Member, usd: Double, note: String) {
-        let move = TokenMove(userId: m.id, usd: usd, tokenUsd: balance.tokenUsd, note: note)
+    /// `vendor` (per-vendor money): the credit goes onto that vendor; nil = unassigned credit, as before.
+    func sendCredit(to m: Member, usd: Double, note: String, vendor: String? = nil) {
+        let move = TokenMove(userId: m.id, usd: usd, tokenUsd: balance.tokenUsd, note: note, vendor: vendor)
         guard move.tokens > 0 else { showToast("Enter an amount to send, like 5.00"); return }
         perform { [self] in
             let r = try await api.sendTokens(move)
             applyMove(r)
-            showToast("Sent \(Pricing.money(usd)) to \(m.email) · their balance is \(Pricing.money(r.member.usd))")
+            let on = vendor.map { " on \(VendorText.name($0))" } ?? ""
+            showToast("Sent \(Pricing.money(usd))\(on) to \(m.email) · their balance is \(Pricing.money(r.member.usd))")
+            if vendor != nil { await loadBalances() }
         }
     }
 
-    func takeBackCredit(from m: Member, usd: Double, note: String) {
-        let move = TokenMove(userId: m.id, usd: usd, tokenUsd: balance.tokenUsd, note: note)
+    func takeBackCredit(from m: Member, usd: Double, note: String, vendor: String? = nil) {
+        let move = TokenMove(userId: m.id, usd: usd, tokenUsd: balance.tokenUsd, note: note, vendor: vendor)
         guard move.tokens > 0 else { showToast("Enter an amount to take back, like 5.00"); return }
         perform { [self] in
             let r = try await api.takeBackTokens(move)
             applyMove(r)
-            showToast("Took back \(Pricing.money(usd)) from \(m.email) · their balance is \(Pricing.money(r.member.usd))")
+            let on = vendor.map { " of \(VendorText.name($0)) credit" } ?? ""
+            showToast("Took back \(Pricing.money(usd))\(on) from \(m.email) · their balance is \(Pricing.money(r.member.usd))")
+            if vendor != nil { await loadBalances() }
         }
     }
 

@@ -80,6 +80,10 @@ public actor FakeMuseAPI: MuseAPI {
     var demoCustomModels: [ProviderCustomModel] = []
     /// Member privacy in demo mode (MemberPrivacy.swift): which members each model is handed to.
     var demoModelMembers: [String: [String]] = [:]
+    /// Per-vendor money in demo mode (Money/VendorMoney.swift): each member's credit and daily cap by vendor. The rest of
+    /// a member's tokens is unassigned.
+    var demoVendorCredit: [String: [String: Int]] = ["u_maya": ["wavespeed": 150, "fal": 50]]
+    var demoVendorCaps: [String: [String: Double]] = ["u_maya": ["wavespeed": 2]]
     var engineDefaultsBox: [String: String?] = [:]
     /// AI suite (workstream 1): the Look each demo shot's takes carry (by job id), like the server's take.look.
     var suiteLooks: [String: SuiteLook] = [:]
@@ -220,6 +224,11 @@ public actor FakeMuseAPI: MuseAPI {
     private func withAssigned(_ m: Member) -> Member {
         var x = m
         x.assignedModels = models.filter { demoModelMembers[$0.id]?.contains(m.id) == true }.map { AssignedModel(id: $0.id, name: $0.name) }
+        let credit = demoVendorCredit[m.id] ?? [:]
+        x.vendors = VendorText.ids.compactMap { v in
+            credit[v].map { MemberVendor(vendor: v, tokens: $0, heldTokens: 0, capPerDayUsd: demoVendorCaps[m.id]?[v], tokenUsd: bal.tokenUsd) }
+        }
+        x.unassignedTokens = max(0, m.tokens - credit.values.reduce(0, +))
         return x
     }
 
@@ -242,20 +251,27 @@ public actor FakeMuseAPI: MuseAPI {
         if Double(move.tokens) * bal.tokenUsd > bal.balance + 1e-9 { throw ApiError("over_allocation", "Only \(bal.tokenCount) tokens are available to send") }
         members[i].tokens += move.tokens
         members[i].usd = Double(members[i].tokens) * bal.tokenUsd
+        if let v = move.vendor { demoVendorCredit[move.userId, default: [:]][v, default: 0] += move.tokens }
         bal.balance = max(0, ((bal.balance - Double(move.tokens) * bal.tokenUsd) * 1e8).rounded() / 1e8)
         syncOwner()
-        return TokenMoveResult(wallet: walletNow(), member: members[i])
+        return TokenMoveResult(wallet: walletNow(), member: withAssigned(members[i]))
     }
 
     public func takeBackTokens(_ move: TokenMove) throws -> TokenMoveResult {
         if move.tokens <= 0 { throw ApiError("bad_request", "Take back at least 1 token") }
         let i = try memberIndex(move.userId)
         if move.tokens > members[i].tokens { throw ApiError("bad_request", "\(members[i].email) has only \(members[i].tokens) unused tokens") }
+        if let v = move.vendor {
+            let have = demoVendorCredit[move.userId]?[v] ?? 0
+            if move.tokens > have { throw ApiError("bad_request", "\(members[i].email) has only \(have) tokens on \(VendorText.name(v))", vendor: v) }
+            demoVendorCredit[move.userId]?[v] = have - move.tokens
+            if demoVendorCredit[move.userId]?[v] == 0 { demoVendorCredit[move.userId]?[v] = nil }
+        }
         members[i].tokens -= move.tokens
         members[i].usd = Double(members[i].tokens) * bal.tokenUsd
         bal.balance += Double(move.tokens) * bal.tokenUsd
         syncOwner()
-        return TokenMoveResult(wallet: walletNow(), member: members[i])
+        return TokenMoveResult(wallet: walletNow(), member: withAssigned(members[i]))
     }
 
     public func imageEngine() -> ImageEngine { engine }
@@ -1444,5 +1460,73 @@ extension FakeMuseAPI: MemberPrivacyAPI {
         let list = userIds.filter { seen.insert($0).inserted }
         demoModelMembers[modelId] = list.isEmpty ? nil : list
         return list
+    }
+}
+
+// MARK: Per-vendor money in demo mode (Money/VendorMoney.swift)
+
+extension FakeMuseAPI: VendorMoneyAPI {
+    /// The demo member's view (maya): what a member sees on Settings → Balances.
+    public static func demoMemberBalances() -> MemberBalances {
+        MemberBalances(total: .init(usd: 2.18, label: "$2.18 left"), vendors: [
+            .init(vendor: "wavespeed", loadedUsd: 2.00, spentUsd: 0.42, heldUsd: 0.08, capPerDayUsd: 2, todayUsd: 0.13),
+            .init(vendor: "fal", loadedUsd: 0.50, spentUsd: 0.32),
+        ], unassigned: .init(leftUsd: 0.50))
+    }
+
+    public func balances(fresh: Bool) async throws -> BalancesView {
+        guard isOwner else { return .member(Self.demoMemberBalances()) }
+        let all = members.map(withAssigned)
+        func allocated(_ v: String) -> Double { all.reduce(0) { $0 + ($1.vendors.first { $0.vendor == v }?.usd ?? 0) } }
+        let vendors: [VendorBalance] = [
+            .init(vendor: "wavespeed", balanceUsd: 18.40, allocatedUsd: allocated("wavespeed"), unallocatedUsd: 18.40 - allocated("wavespeed"),
+                  spentMonthUsd: 6.12, estimatedMonthUsd: 0.84),
+            .init(vendor: "fal", balanceUsd: 2.35, allocatedUsd: allocated("fal"), unallocatedUsd: 2.35 - allocated("fal"), spentMonthUsd: 1.40),
+            .init(vendor: "replicate", balanceUsd: nil, source: "unavailable", reason: "Balance not available from Replicate · MUSE tracked $3.20 this month",
+                  spentMonthUsd: 3.20, estimatedMonthUsd: 3.20),
+            .init(vendor: "anthropic", balanceUsd: nil, source: "unavailable", reason: "Balance not available from Anthropic · MUSE tracked $1.05 this month",
+                  spentMonthUsd: 1.05),
+        ]
+        let readable = vendors.compactMap(\.balanceUsd).reduce(0, +)
+        let missing = vendors.filter { !$0.readable }.map(\.name)
+        let unassigned = all.reduce(0.0) { $0 + Double($1.unassignedTokens) * bal.tokenUsd }
+        return .owner(OwnerBalances(total: .init(usd: readable, complete: missing.isEmpty, missing: missing, label: ""), vendors: vendors,
+                                    membersUnassignedUsd: unassigned, tokenUsd: bal.tokenUsd))
+    }
+
+    public func balanceHistory(vendor: String?, userId: String?, limit: Int) async throws -> [BalanceHistoryItem] {
+        let now = nowMs()
+        let items: [BalanceHistoryItem] = [
+            .init(id: "h1", at: now - 3_600_000, kind: "run", vendor: "wavespeed", usd: -0.24, cost: "actual", note: "Kick test"),
+            .init(id: "h2", at: now - 7_200_000, kind: "run", vendor: "replicate", usd: -0.18, cost: "estimated", note: "Mirror selfie"),
+            .init(id: "h3", at: now - 86_400_000, kind: "transfer", vendor: "wavespeed", usd: 1.50, cost: "actual", note: "Credit from the studio"),
+            .init(id: "h4", at: now - 90_000_000, kind: "run", vendor: "fal", usd: -0.32, cost: "actual", note: "Bathroom trend"),
+            .init(id: "h5", at: now - 172_800_000, kind: "transfer", vendor: nil, usd: 0.50, cost: "actual", note: "Unassigned credit"),
+        ]
+        return Array(items.filter { vendor == nil || $0.vendor == vendor || (vendor == "unassigned" && $0.vendor == nil) }.prefix(limit))
+    }
+
+    public func assignCredit(userId: String, vendor: String, tokens: Int) async throws -> Member {
+        guard isOwner else { throw ApiError("owner_only", "Only the studio owner can assign credit") }
+        guard let i = members.firstIndex(where: { $0.id == userId }) else { throw ApiError("not_found", "Member not found") }
+        let m = withAssigned(members[i])
+        let onVendor = demoVendorCredit[userId]?[vendor] ?? 0
+        if tokens > 0 && tokens > m.unassignedTokens {
+            throw ApiError("bad_request", "\(m.shortName) has only \(Pricing.money(Double(m.unassignedTokens) * bal.tokenUsd)) unassigned", vendor: vendor)
+        }
+        if tokens < 0 && -tokens > onVendor {
+            throw ApiError("bad_request", "\(m.shortName) has only \(Pricing.money(Double(onVendor) * bal.tokenUsd)) on \(VendorText.name(vendor))", vendor: vendor)
+        }
+        let next = onVendor + tokens
+        demoVendorCredit[userId, default: [:]][vendor] = next > 0 ? next : nil
+        return withAssigned(members[i])
+    }
+
+    public func setVendorCap(memberId: String, vendor: String, capPerDay: Double?) async throws -> Member {
+        guard isOwner else { throw ApiError("owner_only", "Only the studio owner can set caps") }
+        guard let i = members.firstIndex(where: { $0.id == memberId }) else { throw ApiError("not_found", "Member not found") }
+        if let c = capPerDay, c < 0 { throw ApiError("bad_request", "A cap can't be below $0") }
+        demoVendorCaps[memberId, default: [:]][vendor] = capPerDay
+        return withAssigned(members[i])
     }
 }

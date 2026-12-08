@@ -13,6 +13,9 @@ enum SnapshotRunner {
     @Observable @MainActor final class State {
         /// Shown over the current screen: "chat" puts the Claude chat panel up.
         var overlay: String?
+        /// Bundle 51 review: the Claude panel as a member sees it: "off" (members' Claude switched off) or "credit" (a turn
+        /// refused for want of Anthropic credit).
+        var memberChat: String?
         /// Settings scrolls to this anchor (a view `.id`), for the scrolled shots.
         var scrollTo: String?
         /// Generate's frame in the window (SwiftUI global space, top-left origin), for the composer fit check.

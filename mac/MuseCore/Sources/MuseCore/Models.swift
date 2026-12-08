@@ -1245,15 +1245,20 @@ public struct DevFailRequest: Codable, Sendable {
 public struct ErrorBody: Codable, Sendable {
     public var error: String
     public var code: String?
+    /// The vendor a money refusal is about (402 insufficient_tokens / over_vendor_balance / over_vendor_day_limit).
+    public var vendor: String?
 }
 
 /// An error the UI can show as-is. `code` matches the server's error codes (insufficient_balance, clip_failed_checks, …).
 public struct ApiError: Error, LocalizedError, Equatable, Sendable {
     public var code: String
     public var message: String
-    public init(_ code: String, _ message: String) {
+    /// The vendor a money refusal is about (per-vendor money); nil otherwise.
+    public var vendor: String?
+    public init(_ code: String, _ message: String, vendor: String? = nil) {
         self.code = code
         self.message = message
+        self.vendor = vendor
     }
     public var errorDescription: String? { message }
 }

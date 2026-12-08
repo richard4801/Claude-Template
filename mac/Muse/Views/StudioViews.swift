@@ -26,7 +26,7 @@ struct PlainFigure: View {
 }
 
 /// A row of plain figures, grouped by space.
-private struct FigureRow: View {
+struct FigureRow: View {
     var figures: [(String, String, String?)]
 
     var body: some View {
@@ -40,7 +40,7 @@ private struct FigureRow: View {
 }
 
 /// Skeletons shaped like a row of figures.
-private struct FigureSkeleton: View {
+struct FigureSkeleton: View {
     var count: Int
 
     var body: some View {
@@ -77,7 +77,7 @@ private struct LedgerRow: View {
 }
 
 /// A "$ 20.00" amount field with the role chrome.
-private struct DollarField: View {
+struct DollarField: View {
     @Environment(\.theme) private var t
     var placeholder: String
     @Binding var text: String
@@ -285,7 +285,15 @@ struct MembersView: View {
                 Text(ScreenCopy.count(others.count, "member")).scaled(t.scale.caption, t.roles.ink2)
             }
             .padding(.bottom, Space.s4)
-            if people.isEmpty && !settled {
+            if let o = store.ownerBalances {
+                // Per-vendor money (2026-12-08): the same three figures as Balances, and the way there.
+                FigureRow(figures: [
+                    ("On your vendors", Pricing.money(o.total.usd), VendorText.ownerTotalHelp(o.total) ?? "Read live from each vendor"),
+                    ("Given to members", Pricing.money(o.vendors.reduce(0) { $0 + $1.allocatedUsd }), "On vendors"),
+                    ("Members' unassigned", Pricing.money(o.membersUnassignedUsd), "Not spendable until you assign it"),
+                ])
+                LinkText("See Balances") { store.openSettings(.balances) }.fixedSize().padding(.top, Space.s2)
+            } else if people.isEmpty && !settled {
                 FigureSkeleton(count: 3)
             } else if !people.isEmpty {
                 FigureRow(figures: [
@@ -310,10 +318,10 @@ struct MembersView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: Space.s4) {
                         Text("Person").frame(maxWidth: .infinity, alignment: .leading)
-                        Text("Balance").frame(width: 110, alignment: .leading)
-                        Text("Today").frame(width: 80, alignment: .leading)
-                        Text("This month").frame(width: 90, alignment: .leading)
-                        Text("Daily cap").frame(width: 80, alignment: .leading)
+                        Text("Spendable").frame(width: 110, alignment: .leading)
+                        Text("Today").frame(width: 70, alignment: .leading)
+                        Text("This month").frame(width: 80, alignment: .leading)
+                        Text("Daily cap (all vendors)").lineLimit(2).frame(width: 90, alignment: .leading)
                         Color.clear.frame(width: 110, height: 1)
                     }
                     .scaled(t.scale.caption, t.roles.ink2)
@@ -325,7 +333,7 @@ struct MembersView: View {
                     EmptyState("No one here yet", "Invite someone: they sign up with the code, and you send them credit.")
                 }
             }
-            Text("Members pay for their own renders from their balance. Amounts are rounded to the nearest cent. Taking back only moves unused credit, never what a running job holds. Switching someone off signs them out.")
+            Text("Members pay for their renders from their credit on each vendor; unassigned credit isn't spendable until you move it onto one (By vendor). Amounts are rounded to the nearest cent. Taking back only moves unused credit, never what a running job holds. Switching someone off signs them out.")
                 .scaled(t.scale.caption, t.roles.ink2).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 620, alignment: .leading)
                 .padding(.top, Space.s5)
@@ -333,6 +341,7 @@ struct MembersView: View {
         .task {
             store.loadMembers()
             await store.loadStudioIfStale()
+            await store.loadBalances()
             settled = true
         }
     }
@@ -346,11 +355,33 @@ struct MemberRow: View {
     @State private var backOpen = false
     @State private var capOpen = false
     @State private var assignOpen = false
+    @State private var vendorsOpen = false
     @State private var hover = false
 
+    /// Review mode: the first member's By vendor panel open (members_vendors shot).
+    private var reviewOpen: Bool {
+        SnapshotRunner.dir != nil && SnapshotRunner.state.overlay == "member_vendors" && store.members.first(where: { !$0.isOwner })?.id == member.id
+    }
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            row
+            // By vendor opens under the row at the content's full width, the row's columns untouched.
+            if (vendorsOpen || reviewOpen) && !member.isOwner {
+                MemberVendorCredit(memberId: member.id) { vendorsOpen = false }
+                    .background(RoundedRectangle(cornerRadius: t.radii.container).fill(t.roles.raised))
+                    .overlay(RoundedRectangle(cornerRadius: t.radii.container).stroke(t.roles.hairline))
+                    .padding(.horizontal, Space.s3).padding(.bottom, Space.s3)
+            }
+        }
+    }
+
+    private var row: some View {
         let m = member
-        HStack(spacing: Space.s4) {
+        let tokenUsd = store.balance.tokenUsd
+        let spendable = m.vendors.reduce(0.0) { $0 + $1.usd }
+        let unassigned = Double(m.unassignedTokens) * tokenUsd
+        return HStack(alignment: .top, spacing: Space.s4) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: Space.s2) {
                     Text(m.email).scaled(t.scale.body, t.roles.ink).lineLimit(1)
@@ -380,23 +411,31 @@ struct MemberRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            // Strict per-vendor credit: what they can spend (vendor credit only), unassigned quietly under it.
             VStack(alignment: .leading, spacing: 2) {
-                Text(m.isOwner ? "—" : Pricing.money(m.usd)).monospacedDigit().scaled(t.scale.body, t.roles.ink)
+                Text(m.isOwner ? "—" : Pricing.money(spendable)).monospacedDigit().scaled(t.scale.body, t.roles.ink)
+                    .help(m.vendors.map { "\($0.name) \(Pricing.money($0.usd))" }.joined(separator: ", "))
                 if !m.isOwner && m.heldTokens > 0 {
-                    Text("\(Pricing.money(Double(m.heldTokens) * store.balance.tokenUsd)) held").monospacedDigit().scaled(t.scale.caption, t.roles.ink2)
+                    Text("\(Pricing.money(Double(m.heldTokens) * tokenUsd)) held").monospacedDigit().scaled(t.scale.caption, t.roles.ink2)
+                }
+                if !m.isOwner && unassigned > 0.004 {
+                    Text("\(Pricing.money(unassigned)) unassigned").monospacedDigit().scaled(t.scale.caption, t.roles.ink2).lineLimit(1)
+                }
+                if !m.isOwner {
+                    LinkText(vendorsOpen || reviewOpen ? "Close" : "By vendor") { vendorsOpen.toggle() }.fixedSize()
                 }
             }
             .frame(width: 110, alignment: .leading)
-            Text(Pricing.money(m.todayUsd)).monospacedDigit().scaled(t.scale.body, t.roles.ink).frame(width: 80, alignment: .leading)
-            Text(Pricing.money(m.monthUsd)).monospacedDigit().scaled(t.scale.body, t.roles.ink).frame(width: 90, alignment: .leading)
-            Text(Pricing.money(m.capPerDay)).monospacedDigit().scaled(t.scale.body, t.roles.ink).frame(width: 80, alignment: .leading)
+            Text(Pricing.money(m.todayUsd)).monospacedDigit().scaled(t.scale.body, t.roles.ink).frame(width: 70, alignment: .leading)
+            Text(Pricing.money(m.monthUsd)).monospacedDigit().scaled(t.scale.body, t.roles.ink).frame(width: 80, alignment: .leading)
+            Text(Pricing.money(m.capPerDay)).monospacedDigit().scaled(t.scale.body, t.roles.ink).frame(width: 90, alignment: .leading)
                 .popover(isPresented: $capOpen, arrowEdge: .bottom) {
                     CapForm(member: m) { capOpen = false }
                 }
             HStack(spacing: Space.s1) {
                 if !m.isOwner {
-                    RButton("Send", small: true) { sendOpen = true }
-                        .help("Send credit to \(m.email)")
+                    RButton("Credit", small: true) { vendorsOpen.toggle() }
+                        .help("Credit by vendor for \(m.email)")
                         .popover(isPresented: $sendOpen, arrowEdge: .bottom) {
                             CreditMoveForm(title: "Send credit to \(m.email)", action: "Send", max: store.wallet?.availableToSend ?? store.balance.availableToSend) { usd, note in
                                 sendOpen = false
@@ -411,12 +450,13 @@ struct MemberRow: View {
                             }
                         }
                     Menu {
-                        Button("Send credit…") { sendOpen = true }
-                        Button("Take back credit…") { backOpen = true }.disabled(m.usd <= 0)
+                        Button("Credit by vendor…") { vendorsOpen = true }
+                        Button("Send unassigned credit…") { sendOpen = true }
+                        Button("Take back unassigned credit…") { backOpen = true }.disabled(m.unassignedTokens <= 0)
                         Divider()
                         Button("Assign models…") { assignOpen = true }
                         Divider()
-                        Button("Set daily cap…") { capOpen = true }
+                        Button("Set daily cap (all vendors)…") { capOpen = true }
                         Button("Use the studio's daily cap") { store.setDailyCap(m, nil) }
                         Divider()
                         Button(m.disabled ? "Switch on" : "Switch off and sign out", role: m.disabled ? nil : ButtonRole.destructive) { store.setDisabled(m, !m.disabled) }

@@ -206,6 +206,17 @@ final class ClaudeCodeService: ObservableObject {
         if let s = try? await api.status() { status = s }
     }
 
+    /// Members' Claude in the app (owner): the switch and the members' model. A refusal stays as lastError.
+    func setMembersClaude(_ patch: ClaudeMembersPatch) async {
+        guard let api = api as? any ClaudeMembersAPI else { return }
+        do {
+            status = try await api.setMembersClaude(patch)
+            lastError = nil
+        } catch {
+            lastError = (error as? ApiError)?.message ?? error.localizedDescription
+        }
+    }
+
     func setApiFallback(_ on: Bool) async {
         guard let api else { return }
         do {

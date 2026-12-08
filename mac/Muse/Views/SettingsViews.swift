@@ -62,6 +62,7 @@ struct SettingsView: View {
         case .account: AccountSettings(showAdvanced: $showAdvanced)
         case .studio: StudioPreferences()
         case .members: MembersView()
+        case .balances: BalancesSettings()
         case .spending: SpendingSettings()
         case .providers: ProvidersSettings()
         case .apps: ConnectionsView()

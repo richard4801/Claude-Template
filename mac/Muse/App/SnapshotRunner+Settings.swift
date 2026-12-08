@@ -57,6 +57,11 @@ extension SnapshotRunner {
             ("studio", { store.openSettings(.studio) }),
             ("studio_prompts", { store.openSettings(.studio); store.settingsPrompts = true }),
             ("members", { store.openSettings(.members) }),
+            // Per-vendor money (2026-12-08): the owner's Balances, a member's (review-only flag: demo signs in as the
+            // owner), and a member's credit by vendor drawn in place (a popover in the app).
+            ("balances", { store.openSettings(.balances) }),
+            ("balances_member", { state.overlay = "balances_member"; store.openSettings(.balances) }),
+            ("members_vendors", { state.overlay = "member_vendors"; store.openSettings(.members) }),
             ("spending", { store.openSettings(.spending) }),
             ("spending_models", { store.openSettings(.spending); state.scrollTo = "settings.models" }),
             ("providers", { store.openSettings(.providers) }),

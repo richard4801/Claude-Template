@@ -452,11 +452,25 @@ struct BalanceBox: View {
         // Creator Pop's sidebar is blue: white text there; ink elsewhere. No box: the figure sits on the sidebar.
         let ink: Color = t.isD ? .white : t.roles.ink
         let ink2: Color = t.isD ? .white.opacity(0.8) : t.roles.ink2
-        Button { store.go(.credits) } label: {
+        // Per-vendor money (2026-12-08): the server's total when it has one. The owner's is the sum of the vendor balances
+        // that could be read ("$20.75 · 2 not readable", the tooltip names them); it opens Settings → Balances.
+        let total = store.sidebarTotal
+        Button { if total != nil { store.openSettings(.balances) } else { store.go(.credits) } } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Balance").scaled(t.scale.caption, ink2)
-                Text(Pricing.money(store.creditUsd)).monospacedDigit().scaled(t.scale.title, ink)
-                Text("About \(Pricing.videosLeft(store.creditUsd)) Draft videos").scaled(t.scale.caption, ink2)
+                if let total, store.isOwner {
+                    Text(total.text).monospacedDigit().scaled(total.help == nil ? t.scale.title : t.scale.label, ink).lineLimit(1).minimumScaleFactor(0.8)
+                    Text("On your AI vendors").scaled(t.scale.caption, ink2)
+                } else {
+                    let usd = store.memberTotalUsd ?? store.creditUsd
+                    Text(Pricing.money(usd)).monospacedDigit().scaled(t.scale.title, ink)
+                    // Strict per-vendor credit: unassigned is apart from the total, never in it.
+                    if let u = store.memberUnassignedUsd {
+                        Text("\(Pricing.money(u)) unassigned").monospacedDigit().scaled(t.scale.caption, ink2)
+                    } else {
+                        Text("About \(Pricing.videosLeft(usd)) Draft videos").scaled(t.scale.caption, ink2)
+                    }
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, Space.s2)
@@ -464,7 +478,8 @@ struct BalanceBox: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Open credit")
+        .help(total?.help ?? (total != nil ? "Open balances" : "Open credit"))
+        .task(id: "\(store.serverKey)-\(store.balance.balance)-\(store.creditUsd)") { await store.loadBalances() }
     }
 }
 

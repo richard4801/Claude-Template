@@ -80,6 +80,10 @@ public struct Member: Codable, Hashable, Sendable, Identifiable {
     public var createdAt: Int64
     /// The models the owner handed this member (member privacy, 2026-11-28); [] for owners and older servers.
     public var assignedModels: [AssignedModel]
+    /// Per-vendor money (2026-12-08): credit the owner put on each vendor, and what's not on any vendor yet (strict: not
+    /// spendable until assigned). `tokens` and `usd` include both. Older servers: [] and all of `tokens`.
+    public var vendors: [MemberVendor]
+    public var unassignedTokens: Int
 
     public init(id: String, email: String, role: String = "member", tokens: Int = 0, usd: Double = 0, heldTokens: Int = 0, todayUsd: Double = 0, monthUsd: Double = 0,
                 lastActiveAt: Int64? = nil, disabled: Bool = false, capPerJob: Double = Pricing.perJobCap, capPerDay: Double = 10, createdAt: Int64 = 0) {
@@ -97,11 +101,13 @@ public struct Member: Codable, Hashable, Sendable, Identifiable {
         self.capPerDay = capPerDay
         self.createdAt = createdAt
         self.assignedModels = []
+        self.vendors = []
+        self.unassignedTokens = tokens
     }
 
     enum CodingKeys: String, CodingKey {
         case id, email, role, tokens, usd, heldTokens, todayUsd, monthUsd, lastActiveAt, disabled, capPerJob, capPerDay, createdAt
-        case assignedModels
+        case assignedModels, vendors, unassignedTokens
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -119,6 +125,8 @@ public struct Member: Codable, Hashable, Sendable, Identifiable {
         capPerDay = c.v(.capPerDay, 10)
         createdAt = c.v(.createdAt, 0)
         assignedModels = c.v(.assignedModels, [])
+        vendors = c.v(.vendors, [])
+        unassignedTokens = c.v(.unassignedTokens, tokens)
     }
 
     public var isOwner: Bool { role == "owner" }
@@ -168,15 +176,18 @@ public struct TokenMove: Codable, Sendable {
     public var userId: String
     public var tokens: Int
     public var note: String?
+    /// The vendor the credit goes onto or comes off (per-vendor money); nil = unassigned credit.
+    public var vendor: String?
 
     /// From dollars (what the app shows): rounded to the nearest cent and converted at `tokenUsd` (0.01).
-    public init(userId: String, usd: Double, tokenUsd: Double = 0.01, note: String? = nil) {
-        self.init(userId: userId, tokens: Pricing.tokensForDollars(usd, tokenUsd), note: note)
+    public init(userId: String, usd: Double, tokenUsd: Double = 0.01, note: String? = nil, vendor: String? = nil) {
+        self.init(userId: userId, tokens: Pricing.tokensForDollars(usd, tokenUsd), note: note, vendor: vendor)
     }
 
-    public init(userId: String, tokens: Int, note: String? = nil) {
+    public init(userId: String, tokens: Int, note: String? = nil, vendor: String? = nil) {
         self.userId = userId
         self.tokens = tokens
+        self.vendor = vendor
         let n = note?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.note = (n?.isEmpty ?? true) ? nil : n
     }
@@ -186,12 +197,14 @@ struct TransferBody: Encodable {
     var toUserId: String
     var tokens: Int
     var note: String?
+    var vendor: String?
 }
 
 struct ReclaimBody: Encodable {
     var fromUserId: String
     var tokens: Int
     var note: String?
+    var vendor: String?
 }
 
 /// The answer to a transfer or reclaim: the owner's wallet and the member after the move.
