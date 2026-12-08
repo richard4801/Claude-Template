@@ -192,5 +192,9 @@ export const claudeTurns = pgTable('claude_turns', {
 export const claudeSettings = pgTable('claude_settings', {
   studioId: text('studio_id').primaryKey(),
   apiFallback: boolean('api_fallback').notNull().default(false),
+  /** Members can use Claude in the app on the studio's key, paid from their Anthropic credit (owner 2026-12-08). */
+  membersEnabled: boolean('members_enabled').notNull().default(false),
+  /** The model members' in-app turns run on (claude/models.ts; null = the Sonnet tier). */
+  membersModel: text('members_model'),
   updatedAt: ms('updated_at').notNull(),
 });

@@ -20,6 +20,7 @@ import type { ImageModels } from './images/steps.js';
 import type { ToolService } from './services/tools.js';
 import type { PromptLibrary } from './prompt/service.js';
 import type { SuiteService } from './suite/service.js';
+import type { VendorBalances } from './money/balances.js';
 
 export type Ctx = {
   config: Config;
@@ -49,6 +50,8 @@ export type Ctx = {
   prompts: PromptLibrary;
   /** AI suite (workstream 1): video model registry, Shot API, Camera compiler, the suite line (plans/ai-suite.md). */
   suite: SuiteService;
+  /** Live vendor balances (owner, 2026-12-08: per-vendor money), read from each vendor's own API, cached 60 s. */
+  vendorBalances: VendorBalances;
   /** Start-up facts for /health: the build, when it started, the schema migrations applied, the starter seed. */
   boot: { startedAt: number; build: string | null; migrations: { applied: number; latest: string | null }; starters?: { studios: number; added: number } | { error: string }; gpuOff?: { pods: number; jobs: number } };
   /** Absolute base URL of this API, for image URLs and presigned local-storage URLs. */

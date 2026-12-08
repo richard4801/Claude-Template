@@ -10,6 +10,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { canSeeRow } from '../auth/access.js';
+import type { Vendor } from '../money/vendors.js';
 import type { AuthUser, Ctx } from '../ctx.js';
 import { studioSettings, takes, uploads } from '../db/schema.js';
 import { ApiError, badRequest, notFound } from '../errors.js';
@@ -360,7 +361,10 @@ export class EditorAiService {
     if (e.usd > 0) await this.allowPaid(u.studioId, e.usd);
     const id = uid('edj');
     const models = e.kind === 'layers' ? (e.usd > 0 ? [this.provider.models.track] : []) : isGenjutsuHelper(e.kind) ? [GENJUTSU_HELPERS[e.kind].ref] : e.kind === 'cutout' ? (e.usd > 0 ? [e.opts.points ? this.provider.models.track : this.provider.models.matte] : []) : e.kind === 'separate' ? (e.usd > 0 ? [this.provider.models.separate] : []) : e.kind === 'slowmo' ? (e.usd > 0 ? [SLOWMO_MODEL.ref] : []) : e.kind === 'translate' ? [TRANSLATE_MODELS[e.opts.quality ?? 'standard'].model] : e.usd === 0 ? [] : e.kind === 'matte' ? [e.opts.points ? this.provider.models.track : this.provider.models.matte] : e.kind === 'denoise' ? [this.provider.models.separate] : [('transcriber' in e && e.transcriber) || this.provider.models.transcribe];
-    const holdTokens = e.usd > 0 ? await this.ctx.money.hold(whoOf(u), id, e.usd, { perJob: false, note: `Editor ${e.kind} · hold` }) : 0;
+    // Per-vendor money: held from the member's credit on the vendor this helper runs on.
+    const vendor: Vendor | null = e.kind === 'translate' ? 'anthropic' : isGenjutsuHelper(e.kind) ? 'higgsfield'
+      : models[0]?.startsWith('assemblyai/') ? 'assemblyai' : models[0]?.startsWith('fal-ai/') ? 'fal' : this.provider.name === 'replicate' ? 'replicate' : null;
+    const holdTokens = e.usd > 0 ? await this.ctx.money.hold(whoOf(u), id, e.usd, { perJob: false, note: `Editor ${e.kind} · hold`, vendor }) : 0;
     let row: Row;
     resultsOf(this.ctx).link(u, `editor-${id}`);
     try {
@@ -685,7 +689,10 @@ export class EditorAiService {
         this.ctx.log.warn({ job: id, kind: row.kind, estimateUsd: row.estimate, billedUsd: billed, gpuSec, sourceSec: d }, 'editor job ran over its estimate · charged the estimate');
         await this.ctx.money.overhead(u.studioId, Math.round((billed - actual) * 10000) / 10000, `Edit ${row.kind} ran over its estimate (job ${id})`).catch(() => {});
       }
-      if (row.holdTokens || actual > 0) await this.ctx.money.settle(u.studioId, u.id, id, row.holdTokens, actual, `Editor ${row.kind}`);
+      // Metered from the provider's usage (tokens, audio seconds, compute or GPU seconds); a Genjutsu helper or a missing
+      // reading is the approved estimate.
+      const estimated = isGenjutsuHelper(row.kind as never) || (spentUsd == null && gpuSec == null);
+      if (row.holdTokens || actual > 0) await this.ctx.money.settle(u.studioId, u.id, id, row.holdTokens, actual, `Editor ${row.kind}`, { estimated });
       await this.patch(id, { state: 'done', progress: 100, phase: 'Done', result, cost: actual, finishedAt: Date.now() });
     } catch (e) {
       if (e instanceof StepBack || this.leaving) { this.ctx.log.info({ job: id }, 'editor job left for the next server instance'); return; }

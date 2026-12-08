@@ -95,9 +95,10 @@ describe('members: their own chats and only their tools', () => {
     expect(call.error?.code).toBe(-32602);
     const ownerList = await handleRpc(a.ctx, camera, ownerU, { jsonrpc: '2.0', id: 3, method: 'tools/list' }) as { result: { tools: { name: string }[] } };
     expect(ownerList.result.tools.map(t => t.name)).toContain('get_edit');
-    // Members get the Mac's session token for their own Claude Code; the studio-key turn stays the owner's.
+    // Members get the Mac's session token for their own Claude Code; the studio-key turn is off for them until the owner
+    // turns on "Members can use Claude in the app" (2026-12-08, member-claude.test.ts).
     expect((await member.req('POST', '/v1/mcp/session-token', {})).status).toBe(200);
-    expect((await member.req('POST', `/v1/claude/chats/${c.id}/turn`, { text: 'hello' })).status).toBe(403);
+    expect((await member.req('POST', `/v1/claude/chats/${c.id}/turn`, { text: 'hello' })).body.code).toBe('members_claude_off');
     expect((await member.req('PATCH', '/v1/claude/settings', { apiFallback: true })).status).toBe(403);
   });
 

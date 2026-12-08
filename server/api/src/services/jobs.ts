@@ -5,6 +5,7 @@
 // progress → done (takes created, hold settled to the actual cost) or failed (hold released in full).
 // `queue: true` parks a job as "queued" (nothing held) until POST /v1/queue/run.
 import { canSeeModel, canSeeRow, mineWhere, type Scope } from '../auth/access.js';
+import { jobVendor } from '../money/vendors.js';
 import { suiteSourceTooLong } from '../imports/limits.js';
 import { and, desc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -304,7 +305,8 @@ export class JobService {
 
   /** Holds the price, then puts the job in the GPU queue. Nothing is written if the hold is refused. */
   private async startNew(user: AuthUser, row: typeof jobs.$inferInsert) {
-    const hold = await this.ctx.money.hold(whoOf(user), row.id!, row.cost!, { perJob: row.kind === 'render', note: this.holdNote(row) });
+    // Per-vendor money: the hold comes from the member's credit on the vendor this job runs on (money/vendors.ts).
+    const hold = await this.ctx.money.hold(whoOf(user), row.id!, row.cost!, { perJob: row.kind === 'render', note: this.holdNote(row), vendor: await jobVendor(this.ctx, row) });
     try {
       const [ins] = await this.ctx.db.insert(jobs).values({ ...linkChat(user, row), ...this.pendingFields(hold) }).returning();
       this.emitJob(ins!);
@@ -322,7 +324,7 @@ export class JobService {
 
   /** Starts a job that is already in the database (queued → running, or a LoRA training row). */
   async startExisting(user: AuthUser, j: JobRow) {
-    const hold = await this.ctx.money.hold(whoOf(user), j.id, j.cost, { perJob: j.kind === 'render', note: this.holdNote(j) });
+    const hold = await this.ctx.money.hold(whoOf(user), j.id, j.cost, { perJob: j.kind === 'render', note: this.holdNote(j), vendor: await jobVendor(this.ctx, j) });
     const [u] = await this.ctx.db.update(jobs).set(this.pendingFields(hold)).where(eq(jobs.id, j.id)).returning();
     this.emitJob(u!);
     this.kick();
@@ -483,7 +485,9 @@ export class JobService {
       finishedAt: now, gpuSeconds: o.gpuSeconds ?? null, actualCost: actual, outputs, stats: o.stats ?? null,
     }).where(and(eq(jobs.id, jobId), eq(jobs.state, 'running'))).returning();
     if (!u) return null;
-    if (u.userId) await this.ctx.money.settle(u.studioId, u.userId, u.id, u.holdTokens, actual, o.settleNote);
+    // Metered (the vendor's billed seconds × its price, or our pod's GPU time) unless it fell back to the quote.
+    if (u.userId) await this.ctx.money.settle(u.studioId, u.userId, u.id, u.holdTokens, actual, o.settleNote,
+      { vendor: await jobVendor(this.ctx, u), estimated: o.actualCostUsd == null && (!!o.simulated || o.gpuSeconds == null) });
     if (u.kind === 'lora-train') { await this.ctx.lora.onDone(u); this.kick(); return u; }
     const n = u.request.takes ?? 1;
     const [o2] = u.outfitId ? await this.ctx.db.select().from(outfits).where(eq(outfits.id, u.outfitId)) : [];

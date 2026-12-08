@@ -5,6 +5,7 @@ import rateLimit from '@fastify/rate-limit';
 import { describeConfig, type Config } from './config.js';
 import type { AuthUser, Ctx } from './ctx.js';
 import { eventGate } from './auth/access.js';
+import { VendorBalances } from './money/balances.js';
 import { openDb, type DbHandle } from './db/client.js';
 import { sameDatabase } from './db/copy.js';
 import { ApiError } from './errors.js';
@@ -106,6 +107,7 @@ export async function buildApp(config: Config, opts: BuildOptions = {}): Promise
   ctx.tools = new ToolService(ctx);
   ctx.prompts = new PromptLibrary(ctx);
   ctx.suite = new SuiteService(ctx, opts.fetchFn); // AI suite (workstream 1)
+  ctx.vendorBalances = new VendorBalances(ctx, opts.fetchFn); // per-vendor money: live balances (owner)
   ctx.jobs = new JobService(ctx);
   ctx.lora = new LoraService(ctx);
   ctx.posts = new PostScheduler(ctx);

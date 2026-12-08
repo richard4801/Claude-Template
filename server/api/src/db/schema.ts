@@ -405,8 +405,39 @@ export const ledger = pgTable('ledger', {
   tokens: bigint('tokens', { mode: 'number' }).notNull().default(0),
   amountUsd: money('amount_usd').notNull().default(0),
   note: text('note'),
+  /** Per-vendor money (2026-12-08): the vendor account the money moved on (replicate, fal, wavespeed, …); null = not tied to one. */
+  vendor: text('vendor'),
+  /** A spend row whose amount is MUSE's quote, not the vendor's own reported cost. */
+  estimated: boolean('estimated'),
   createdAt: ms('created_at').notNull(),
 }, t => [index('ledger_studio_time_idx').on(t.studioId, t.createdAt), index('ledger_user_time_idx').on(t.userId, t.createdAt)]);
+
+/**
+ * A member's credit on one vendor account (owner 2026-12-08: the owner assigns credit per vendor, "$10 on WaveSpeed").
+ * `tokens` spendable, `held` reserved for running work on that vendor. The member's old `wallets.tokens` stays as their
+ * "unassigned" credit (spent after vendor credit runs out; the owner can move it onto a vendor). `capPerDay`: the owner's
+ * per-member daily cap on this vendor (null = none).
+ */
+export const vendorCredits = pgTable('vendor_credits', {
+  userId: text('user_id').notNull(),
+  studioId: text('studio_id').notNull(),
+  vendor: text('vendor').notNull(),
+  tokens: bigint('tokens', { mode: 'number' }).notNull().default(0),
+  held: bigint('held', { mode: 'number' }).notNull().default(0),
+  capPerDay: money('cap_per_day'),
+  updatedAt: ms('updated_at').notNull(),
+}, t => [primaryKey({ columns: [t.userId, t.vendor] }), index('vendor_credits_studio_idx').on(t.studioId)]);
+
+/** Where an open hold's tokens came from (its vendor's credit and the unassigned wallet), so release and settle return them there. */
+export const moneyHolds = pgTable('money_holds', {
+  refId: text('ref_id').notNull(),
+  userId: text('user_id').notNull(),
+  studioId: text('studio_id').notNull(),
+  vendor: text('vendor'),
+  vendorTokens: bigint('vendor_tokens', { mode: 'number' }).notNull().default(0),
+  walletTokens: bigint('wallet_tokens', { mode: 'number' }).notNull().default(0),
+  createdAt: ms('created_at').notNull(),
+}, t => [primaryKey({ columns: [t.refId, t.userId] })]);
 
 /**
  * GPU pods (RunPod, or virtual ones in simulated mode). One pod per user: a user's jobs run FIFO on their own pod.

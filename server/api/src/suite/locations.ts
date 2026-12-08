@@ -3,6 +3,7 @@
 // (`modelId`, hers alone, "Copy to another model") or to the studio (`modelId` null: "Studio places", shared as before).
 // In a Shot or Photo, `placeId` or an `@tag` in the prompt sends its cover as the scene reference after her identity
 // images; with no room for it, it is described in words (resolvePlace / placeWords below).
+import { imageVendor } from '../money/vendors.js';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { AuthUser, Ctx } from '../ctx.js';
@@ -248,7 +249,7 @@ export async function generateLocationImage(ctx: Ctx, u: AuthUser, id: string, b
   if (b.maxUsd != null && p.usd > b.maxUsd + 1e-9) throw new ApiError(409, 'price_changed', `The price is now ${money(p.usd)} · approve the new price to make it`);
   const cap = Math.min(p.usd, b.maxUsd ?? p.usd);
   const refId = uid('plc');
-  const hold = await ctx.money.hold(whoOf(u), refId, cap, { perJob: false, note: `Place photo · ${r.name} · hold` });
+  const hold = await ctx.money.hold(whoOf(u), refId, cap, { perJob: false, note: `Place photo · ${r.name} · hold`, vendor: await imageVendor(ctx, u.studioId) });
   let settled = false;
   try {
     const out = await ctx.images.generate({ studioId: u.studioId, userId: u.id, purpose: 'place_photo', refId: r.id,
@@ -256,7 +257,7 @@ export async function generateLocationImage(ctx: Ctx, u: AuthUser, id: string, b
     const image = out.images[0];
     if (!image) throw new Error('no image');
     const actual = Math.min(cap, Math.max(MIN_CHARGE_USD, Math.round(out.costUsd * 10000) / 10000));
-    await ctx.money.settle(u.studioId, u.id, refId, hold, actual, `Place photo · ${r.name}`);
+    await ctx.money.settle(u.studioId, u.id, refId, hold, actual, `Place photo · ${r.name}`, { estimated: true });
     settled = true;
     const view = await appendImage(ctx, await getLocation(ctx, u, id), image, b.mode);
     return { place: view, chargedUsd: actual };

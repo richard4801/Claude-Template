@@ -161,7 +161,7 @@ export class BriefWriter {
     const usd = briefUsd(model, expectedTokens(recipe, size), ai.markup);
     await ai.allowPaid(u.studioId, usd);
     const jobId = uid('edj');
-    const holdTokens = await this.ctx.money.hold(whoOf(u), jobId, usd, { perJob: false, note: 'Shot briefs · hold' });
+    const holdTokens = await this.ctx.money.hold(whoOf(u), jobId, usd, { perJob: false, note: 'Shot briefs · hold', vendor: 'anthropic' });
     await this.ctx.db.insert(editorJobs).values({ id: jobId, studioId: u.studioId, userId: u.id, kind: 'briefs', state: 'running', source: { durationSec: recipe.source.durationSec },
       mediaKey: null, options: { referenceId: r.id }, models: [model], estimate: usd, holdTokens, progress: 0, phase: 'Writing the briefs', createdAt: Date.now() });
     let settled = false;
@@ -178,7 +178,7 @@ export class BriefWriter {
       const out = cleanBriefs(recipe, call.input);
       if (!Object.keys(out.slots).length) throw new Error('no usable briefs');
       const actual = briefUsd(model, { input: reply.usage.input_tokens, output: reply.usage.output_tokens }, ai.markup);
-      await this.ctx.money.settle(u.studioId, u.id, jobId, holdTokens, actual, 'Shot briefs');
+      await this.ctx.money.settle(u.studioId, u.id, jobId, holdTokens, actual, 'Shot briefs', { vendor: 'anthropic', estimated: false }); // metered: the reply's token usage
       settled = true;
       await this.ctx.db.update(editorJobs).set({ state: 'done', cost: actual, progress: 100, phase: 'Done', finishedAt: Date.now(),
         result: { referenceId: r.id, slots: Object.keys(out.slots).length, usage: reply.usage } }).where(eq(editorJobs.id, jobId));

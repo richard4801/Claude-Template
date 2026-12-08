@@ -33,7 +33,7 @@ describe('effort per model', () => {
     expect(resolveEffort('claude-haiku-5-5', 'bogus', null)).toBe('medium');
   });
   it('a model with no effort setting takes none', () => {
-    CLAUDE_MODELS.push({ id: 'claude-test-noeffort', name: 'No effort', speed: 'x', cost: 'x', good: 'x', efforts: [] });
+    CLAUDE_MODELS.push({ id: 'claude-test-noeffort', name: 'No effort', speed: 'x', cost: 'x', good: 'x', efforts: [], price: { inPerM: 1, outPerM: 1, cacheReadPerM: 0, cacheWritePerM: 1 } });
     try {
       expect(() => checkEffort('high', 'claude-test-noeffort')).toThrow(/no effort setting/);
       expect(resolveEffort('claude-test-noeffort', 'high', 'high')).toBeUndefined();
