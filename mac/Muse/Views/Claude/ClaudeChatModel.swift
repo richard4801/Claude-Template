@@ -350,6 +350,7 @@ final class ClaudeChatModel {
 
     /// The last turn's failure in plain words (nil while running or when it went well).
     var turnError: String? {
+        if SnapshotRunner.state.memberChat == "credit" { return MemberChat.words(ApiError("insufficient_tokens", "", vendor: "anthropic")) }
         guard !busy, let e = transcript.lastError else { return nil }
         // Members' Claude refusals ("Not enough Anthropic credit · ask the studio owner…") stay as the server and MUSE say them.
         return MemberChat.isPlain(e) ? e : ChatLeakFilter.errorWords(e)
@@ -363,6 +364,7 @@ final class ClaudeChatModel {
 
     /// The one line a member sees while the owner has members' Claude off (nil otherwise).
     var memberOffNotice: String? {
+        if SnapshotRunner.state.memberChat == "off" { return MemberChat.offLine }
         guard let service else { return nil }
         return MemberChat.offNotice(isOwner: service.isOwner, members: service.status?.membersInApp)
     }
