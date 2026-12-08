@@ -297,6 +297,13 @@ struct MembersView: View {
             if let inv = store.lastInvite {
                 InviteCodeCard(invite: inv).padding(.top, Space.s5)
             }
+            // Review mode: the first member's credit-by-vendor sheet drawn whole near the top (a popover in the app).
+            if SnapshotRunner.dir != nil && SnapshotRunner.state.overlay == "member_vendors", let first = others.first {
+                MemberVendorCredit(memberId: first.id) {}
+                    .background(RoundedRectangle(cornerRadius: t.radii.container).fill(t.roles.raised))
+                    .overlay(RoundedRectangle(cornerRadius: t.radii.container).stroke(t.roles.hairline))
+                    .padding(.top, Space.s5)
+            }
             SectionTitle("People") {
                 RButton("Refresh", kind: .plain, small: true) { store.loadMembers(force: true) }
             }
@@ -374,14 +381,6 @@ struct MemberRow: View {
                     if SnapshotRunner.dir != nil && SnapshotRunner.state.overlay == "assign_models"
                         && store.members.first(where: { !$0.isOwner })?.id == m.id {
                         AssignModelsSheet(memberId: m.id) {}
-                            .background(RoundedRectangle(cornerRadius: t.radii.container).fill(t.roles.raised))
-                            .overlay(RoundedRectangle(cornerRadius: t.radii.container).stroke(t.roles.hairline))
-                            .padding(.top, Space.s2)
-                    }
-                    // Review mode: the per-vendor credit sheet drawn in place (it's a popover in the app).
-                    if SnapshotRunner.dir != nil && SnapshotRunner.state.overlay == "member_vendors"
-                        && store.members.first(where: { !$0.isOwner })?.id == m.id {
-                        MemberVendorCredit(memberId: m.id) {}
                             .background(RoundedRectangle(cornerRadius: t.radii.container).fill(t.roles.raised))
                             .overlay(RoundedRectangle(cornerRadius: t.radii.container).stroke(t.roles.hairline))
                             .padding(.top, Space.s2)

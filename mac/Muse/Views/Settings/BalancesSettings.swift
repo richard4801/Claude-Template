@@ -50,7 +50,7 @@ private struct OwnerBalancesView: View {
         let given = o.vendors.reduce(0) { $0 + $1.allocatedUsd }
         VStack(alignment: .leading, spacing: 0) {
             FigureRow(figures: [
-                ("On your vendors", Pricing.money(o.total.usd), o.total.complete ? "Read live from each vendor" : VendorText.ownerTotal(o.total)),
+                ("On your vendors", Pricing.money(o.total.usd), VendorText.ownerTotalHelp(o.total) ?? "Read live from each vendor"),
                 ("Given to members", Pricing.money(given), "On vendors"),
                 ("Members' unassigned", Pricing.money(o.membersUnassignedUsd), "Not spendable until you assign it · Members → By vendor"),
             ])
