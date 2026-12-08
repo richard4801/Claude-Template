@@ -246,7 +246,8 @@ struct CustomModelInspector: View {
 
 /// Bundle 49 (owner 2026-12-08): an added model's own controls in its provider's browser, so Remove model is where the
 /// owner looks. Status ("Added · on"), its switch, why it's off and Turn on, Use for, Rename, Remove, and the way to Your
-/// models.
+/// models. WaveSpeed models that follow the source video are priced per second since prod 361f342; ones added before keep
+/// their old price (or none) until removed and added again, hence Remove model in reach here.
 struct AddedModelControls: View {
     @Environment(AppStore.self) private var store
     @Environment(\.theme) private var t
