@@ -870,9 +870,15 @@ export class GenericAdapter implements ProviderAdapter {
     // A model whose output follows its source video (a required video, no duration field) is billed per second of that
     // video: a quote with a placeholder can't know the length, so its published per-second list price is used (owner
     // 2026-12-08: HappyWan was shown "$0.38 per run" while WaveSpeed bills about $1.40 for a 7 s clip at 720p).
-    const followsVideo = !!analysis.map.video && !!analysis.videoRequired && !analysis.map.duration;
+    // Not gated on "required with no default": WaveSpeed's live schemas can give the video an example default, which
+    // hid HappyWan Motion Control from this path and left it at a placeholder quote shown per run (owner 2026-12-08).
+    // A video model with no duration field reads its public page; a table billed on the input video decides it.
+    const takesVideo = !!analysis.map.video && !analysis.map.duration;
+    const listed = (takesVideo || (m.kind === 'video' && !analysis.map.duration)) && this.g.listPrices ? await this.listPrice(m.id) : null;
+    const followsVideo = takesVideo ? (!!analysis.videoRequired || !!listed?.inputBilling) : !!listed?.inputBilling;
     if (followsVideo) {
-      const listed = await this.listPrice(m.id);
+      // Billed on its input video: it needs one, whatever the schema's default says.
+      if (listed?.inputBilling && analysis.map.video) analysis.videoRequired = true;
       const price: Price | null = listed ? { basis: 'per_second', costUsd: Math.max(...Object.values(listed.perResolution)), source: 'provider', from: 'list',
         perResolution: listed.perResolution, inputBilling: listed.inputBilling ?? { min: 1, max: 600, roundUp: true } } : null;
       const value: RawModel = { ref: m.id, version: null, name: m.name, description: m.description, analysis, price };

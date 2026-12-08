@@ -23,17 +23,21 @@ const fixture = (n: string) => fs.readFileSync(path.join(HERE, 'fixtures/wavespe
 const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version']); return true; } catch { return false; } })();
 const KEY = 'ws-good-key-0123456789abcdef', DEV_KEY = 'ws-developer-key-0123456789';
 const SECRET = crypto.randomBytes(32).toString('hex');
-const MC = 'alibaba/happywan/motion-control', VE = 'alibaba/happywan/video-edit', VEP = 'alibaba/happywan-prime/video-edit', R2V = 'sand-ai/magi-2/reference-to-video';
+const MC = 'alibaba/happywan/motion-control', MCP = 'alibaba/happywan-prime/motion-control', VE = 'alibaba/happywan/video-edit', VEP = 'alibaba/happywan-prime/video-edit', R2V = 'sand-ai/magi-2/reference-to-video';
 const RES = { type: 'string', enum: ['480p', '720p', '1080p'], default: '720p' };
 const SCHEMAS: Record<string, any> = {
   [MC]: { type: 'object', required: ['video'], properties: { video: { type: 'string' }, reference_images: { type: 'array', items: { type: 'string' }, maxItems: 50 },
+    prompt: { type: 'string', maxLength: 5000 }, resolution: RES, generate_audio: { type: 'boolean', default: true } } },
+  // As WaveSpeed's live list can give it (owner 2026-12-08: shown "per run $0.56"): no `required`, and the video has an
+  // example default, so "needs a source video" can't be read from the schema; the page's input-billed table decides it.
+  [MCP]: { type: 'object', properties: { video: { type: 'string', default: 'https://example.com/flower.mp4' }, reference_images: { type: 'array', items: { type: 'string' }, maxItems: 50 },
     prompt: { type: 'string', maxLength: 5000 }, resolution: RES, generate_audio: { type: 'boolean', default: true } } },
   [VE]: { type: 'object', required: ['video', 'prompt'], properties: { video: { type: 'string' }, prompt: { type: 'string' }, reference_images: { type: 'array', items: { type: 'string' } }, resolution: RES } },
   [VEP]: { type: 'object', required: ['video', 'prompt'], properties: { video: { type: 'string' }, prompt: { type: 'string' }, reference_images: { type: 'array', items: { type: 'string' } }, resolution: RES } },
   [R2V]: { type: 'object', required: ['prompt'], properties: { prompt: { type: 'string' }, images: { type: 'array', items: { type: 'string' } }, videos: { type: 'array', items: { type: 'string' } },
     duration: { type: 'integer', enum: [4, 5, 6, 7, 8, 9, 10] } } },
 };
-const PAGES: Record<string, string> = { [MC]: 'happywan-motion-control.llms.txt', [VE]: 'happywan-video-edit.llms.txt', [VEP]: 'happywan-prime-video-edit.llms.txt' };
+const PAGES: Record<string, string> = { [MC]: 'happywan-motion-control.llms.txt', [MCP]: 'happywan-prime-motion-control.llms.txt', [VE]: 'happywan-video-edit.llms.txt', [VEP]: 'happywan-prime-video-edit.llms.txt' };
 
 describe('published pricing tables (recorded WaveSpeed pages)', () => {
   it('Motion Control: $0.10 / $0.20 / $0.40 per second of the reference video, rounded up, 2–45 s', () => {
@@ -78,9 +82,9 @@ describe('WaveSpeed models that follow their source video (fake WaveSpeed)', () 
         const sub = url.replace(/^\/api\/v3/, '');
         if (sub === '/balance') return json(200, { code: 200, message: 'success', data: { balance: 20 } });
         if (sub === '/models') return json(200, { code: 200, message: 'success', data: Object.entries(SCHEMAS).map(([id, s]) => ({ model_id: id, name: id, base_price: 0.38,
-          type: id === R2V ? 'reference-to-video' : id === MC ? 'motion-control' : 'video-to-video', description: '', api_schema: { api_schemas: [{ type: 'model_run', request_schema: s }] } })) });
-        // The quote can't measure a placeholder video: it prices the 2 s minimum (the bug: "$0.38 per run").
-        if (sub === '/model/price') return json(200, { code: 200, message: 'success', data: { price: body.model_id === R2V ? 0.08 * Number(body.input?.duration ?? 5) : 0.38, discounted_price: body.model_id === R2V ? 0.08 * Number(body.input?.duration ?? 5) : 0.38, currency: 'USD' } });
+          type: id === R2V ? 'reference-to-video' : id === MC || id === MCP ? 'motion-control' : 'video-to-video', description: '', api_schema: { api_schemas: [{ type: 'model_run', request_schema: s }] } })) });
+        // The quote can't measure a placeholder video (the bug: "$0.38 per run", Prime Motion Control "$0.56 per run").
+        if (sub === '/model/price') { const usd = body.model_id === R2V ? 0.08 * Number(body.input?.duration ?? 5) : body.model_id === MCP ? 0.56 : 0.38; return json(200, { code: 200, message: 'success', data: { price: usd, discounted_price: usd, currency: 'USD' } }); }
         if (sub === '/billings/search') {
           if (billing === 'forbidden' || key === DEV_KEY) return json(403, { code: 403, message: 'This API key was created by a Developer member, which cannot read billings.' });
           const id = body?.prediction_uuids?.[0];
@@ -155,6 +159,38 @@ describe('WaveSpeed models that follow their source video (fake WaveSpeed)', () 
       // The hold is the estimate: the job's cost (what the wallet holds for it).
       const [job] = await a.ctx.db.select().from(jobs).where(eq(jobs.id, hold.body.job?.id ?? hold.body.id));
       expect(job!.cost).toBeCloseTo(1.6, 6);
+    });
+
+    it('end to end, add → engines (suite_models) → Swap estimate: a schema that doesn’t say the video is needed (Prime Motion Control)', async () => {
+      const added = await owner.req('POST', `/v1/providers/${pid}/models`, { ref: MCP, enabled: true });
+      expect(added.status, JSON.stringify(added.body)).toBeLessThan(300);
+      const m = added.body;
+      // Stored per second of the clip from the page (Prime: $0.112 / $0.224 / $0.448), never the $0.56 placeholder quote per run.
+      expect(m.price).toMatchObject({ basis: 'per_second', costUsd: 0.448, from: 'list', perResolution: { '480p': 0.112, '720p': 0.224, '1080p': 0.448 }, inputBilling: { min: 2, max: 45, roundUp: true } });
+      expect(m).toMatchObject({ enabled: true, swap: { on: true } });
+      const spec = modelById(m.id)!;
+      expect(spec.byo!.perRunUsd).toBe(0);
+      expect(spec.resolutions.map(r => [r.id, r.perSec])).toEqual([['480p', 0.112], ['720p', 0.224], ['1080p', 0.448]]);
+      // What suite_models / the pickers read (GET /v1/engines): per second, not per run.
+      const engines = (await owner.req('GET', '/v1/engines')).body;
+      const list = (engines.engines ?? engines) as any[];
+      const e = list.find(x => x.model === m.id);
+      expect(e, JSON.stringify(list.map(x => x.model))).toBeTruthy();
+      expect(e.price.basis).toBe('per_second');
+      expect(e.resolutions.map((r: any) => [r.id, r.perSec])).toEqual([['480p', 0.112], ['720p', 0.224], ['1080p', 0.448]]);
+      expect(e.price.usd).toBe(e.resolutions.find((r: any) => r.id === e.resolution).perSec);
+      // New Swap: rate at the picked resolution × billed seconds (7.4 s → 8 s; 60 s → 45 s), and the hold equals it.
+      const est = (clipId: string, resolution: string) => owner.req('POST', '/v1/suite/shots/estimate', { mode: 'remix', clipId, engineModel: m.id, resolution, remix: { character: { kind: 'model', modelId: char.id } } });
+      const e7 = await est('c_7', '720p');
+      expect(e7.status, JSON.stringify(e7.body)).toBe(200);
+      expect(e7.body.estimate).toBeCloseTo(8 * 0.224, 2);
+      expect((await est('c_7', '1080p')).body.estimate).toBeCloseTo(8 * 0.448, 2);
+      expect((await est('c_long', '480p')).body.estimate).toBeCloseTo(45 * 0.112, 2);
+      expect((await est('c_short', '480p')).body.estimate).toBeCloseTo(2 * 0.112, 2);
+      const hold = await owner.req('POST', '/v1/suite/shots', { mode: 'remix', clipId: 'c_7', engineModel: m.id, resolution: '1080p', remix: { character: { kind: 'model', modelId: char.id } } });
+      expect(hold.status, JSON.stringify(hold.body)).toBeLessThan(300);
+      const [job] = await a.ctx.db.select().from(jobs).where(eq(jobs.id, hold.body.job?.id ?? hold.body.id));
+      expect(job!.cost).toBeCloseTo(8 * 0.448, 2);
     });
 
     it.skipIf(!hasFfmpeg)('a live run settles at WaveSpeed’s own charge (× the price scale) when the key may read billings', async () => {
