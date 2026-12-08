@@ -26,9 +26,9 @@ import { byoModels, byoProviders } from './schema.js';
 import { memberRules, saveMemberRules } from '../engines/members.js';
 import { labelList, modelLabel } from '../engines/labels.js';
 import { availabilityNote } from './hfCatalog.js';
-import { friendlyName } from './names.js';
+import { brandCase, friendlyName } from './names.js';
 /** The name shown for an added model: its display name, or (added before readable names, when it is just the id) one made from the id. */
-const shownName = (r: { displayName: string; ref: string }) => (r.displayName.toLowerCase() === r.ref.toLowerCase() ? friendlyName(r.ref, null).slice(0, 60) : r.displayName);
+const shownName = (r: { displayName: string; ref: string }) => (r.displayName.toLowerCase() === r.ref.toLowerCase() ? friendlyName(r.ref, null).slice(0, 60) : brandCase(r.displayName));
 import { knownResolution, PRESETS } from './presets.js';
 import { defaultUses, fitsOf, isUse, usesOf, usesView, useFit, withUses, type Use } from './uses.js';
 

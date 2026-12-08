@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
-import { clips, jobs, ledger } from '../src/db/schema.js';
+import { byoModels, clips, jobs, ledger } from '../src/db/schema.js';
 import { parsePricingTable, WaveSpeedAdapter } from '../src/byo/adapters.js';
 import { billedSeconds } from '../src/suite/plan.js';
 import { modelById } from '../src/suite/registry.js';
@@ -177,8 +177,16 @@ describe('WaveSpeed models that follow their source video (fake WaveSpeed)', () 
       const e = list.find(x => x.model === m.id);
       expect(e, JSON.stringify(list.map(x => x.model))).toBeTruthy();
       expect(e.price.basis).toBe('per_second');
+      // Named "HappyWan" everywhere: the stored name, the engines entry and its "<Model> · <Provider>" label (what suite_models gives).
+      expect([m.displayName, e.name, e.label]).toEqual(['HappyWan Prime · Motion Control', 'HappyWan Prime · Motion Control', 'HappyWan Prime · Motion Control · WaveSpeed']);
       expect(e.resolutions.map((r: any) => [r.id, r.perSec])).toEqual([['480p', 0.112], ['720p', 0.224], ['1080p', 0.448]]);
       expect(e.price.usd).toBe(e.resolutions.find((r: any) => r.id === e.resolution).perSec);
+      // A row stored earlier with the provider's own casing ("Happywan", as on prod 2026-12-08) shows as "HappyWan" too.
+      await a.ctx.db.update(byoModels).set({ displayName: 'Happywan Prime · Motion Control' }).where(eq(byoModels.id, m.id));
+      await owner.req('PATCH', `/v1/providers/models/${m.id}`, { members: true }); // reloads the registry
+      const again = ((await owner.req('GET', '/v1/engines')).body.engines ?? []).find((x: any) => x.model === m.id);
+      const row = (await owner.req('GET', '/v1/providers/models')).body.models.find((x: any) => x.id === m.id);
+      expect([row.displayName, again.name, again.label]).toEqual(['HappyWan Prime · Motion Control', 'HappyWan Prime · Motion Control', 'HappyWan Prime · Motion Control · WaveSpeed']);
       // New Swap: rate at the picked resolution × billed seconds (7.4 s → 8 s; 60 s → 45 s), and the hold equals it.
       const est = (clipId: string, resolution: string) => owner.req('POST', '/v1/suite/shots/estimate', { mode: 'remix', clipId, engineModel: m.id, resolution, remix: { character: { kind: 'model', modelId: char.id } } });
       const e7 = await est('c_7', '720p');

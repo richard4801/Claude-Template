@@ -6,7 +6,7 @@
 const WHOLE: Record<string, string> = { 'magi-2': 'MAGI-2', 'magi-1': 'MAGI-1', 'z-image': 'Z-Image', 'gpt-image-1': 'GPT Image 1', 'nano-banana': 'Nano Banana' };
 /** Words spelled their own way. */
 const WORDS: Record<string, string> = {
-  magi: 'MAGI', ltx: 'LTX', wan: 'Wan', happywan: 'HappyWan', kling: 'Kling', veo: 'Veo', seedance: 'Seedance', seedream: 'Seedream', hailuo: 'Hailuo', minimax: 'MiniMax',
+  magi: 'MAGI', ltx: 'LTX', wan: 'Wan', happywan: 'HappyWan', happyhorse: 'HappyHorse', kling: 'Kling', veo: 'Veo', seedance: 'Seedance', seedream: 'Seedream', hailuo: 'Hailuo', minimax: 'MiniMax',
   flux: 'FLUX', sdxl: 'SDXL', sd: 'SD', hunyuan: 'Hunyuan', qwen: 'Qwen', pixverse: 'PixVerse', vidu: 'Vidu', gpt: 'GPT', grok: 'Grok', sora: 'Sora',
   runway: 'Runway', luma: 'Luma', ray: 'Ray', omni: 'Omni', ai: 'AI', hd: 'HD', '4k': '4K', '2k': '2K', '1080p': '1080p', '720p': '720p', '480p': '480p',
   t2v: 'T2V', i2v: 'I2V', v2v: 'V2V', t2i: 'T2I', i2i: 'I2I', lora: 'LoRA', ip: 'IP', id: 'ID', mmaudio: 'MMAudio', infinitetalk: 'InfiniteTalk',
@@ -45,5 +45,16 @@ export function nameFromRef(ref: string) {
 export function friendlyName(ref: string, name: string | null | undefined) {
   const n = (name ?? '').trim();
   if (!n || n.toLowerCase() === ref.toLowerCase()) return nameFromRef(ref).slice(0, 120);
-  return n.slice(0, 120);
+  return brandCase(n).slice(0, 120);
+}
+
+/** Brands spelled in mixed case, fixed wherever a name carries them as a whole word ("Happywan" → "HappyWan"). */
+const BRANDS = ['HappyWan', 'HappyHorse', 'MiniMax', 'PixVerse', 'InfiniteTalk', 'MMAudio'];
+const BRAND_RE = new RegExp(`(?<![A-Za-z0-9])(${BRANDS.join('|')})(?![A-Za-z0-9])`, 'gi');
+/**
+ * A name with those brands in their own casing (owner 2026-12-08: WaveSpeed names it "Happywan"). Used for names a
+ * provider gives and names already stored, so rows added earlier show right without a migration.
+ */
+export function brandCase(name: string) {
+  return name.replace(BRAND_RE, w => BRANDS.find(b => b.toLowerCase() === w.toLowerCase())!);
 }
