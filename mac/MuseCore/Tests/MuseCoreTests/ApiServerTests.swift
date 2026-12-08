@@ -155,7 +155,8 @@ final class ApiServerTests: XCTestCase {
         await expect("over_user_day_limit") { _ = try await member.createJob(req) }
         let uncapped = try await boss.updateMember(id: auth.user.id, MemberPatch(capPerDay: .reset))
         XCTAssertGreaterThan(uncapped.capPerDay, 0.05)
-        let back = try await boss.takeBackTokens(TokenMove(userId: auth.user.id, tokens: w3.tokens, note: "end of test"))
+        // The credit is on RunPod (strict per-vendor money): it comes back from there.
+        let back = try await boss.takeBackTokens(TokenMove(userId: auth.user.id, tokens: w3.tokens, note: "end of test", vendor: "runpod"))
         XCTAssertEqual(back.member.tokens, 0)
         await expect("insufficient_tokens") { _ = try await member.createJob(req) }
 
