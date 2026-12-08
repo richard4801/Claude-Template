@@ -34,6 +34,15 @@ final class MemberChatTests: XCTestCase {
         XCTAssertFalse(MemberChat.isPlain("socket hang up"))
     }
 
+    /// Bundle 52: no Try again under these.
+    func testRefusalsHaveNoRetry() {
+        XCTAssertTrue(MemberChat.isRefusal(ApiError("insufficient_tokens", "x", vendor: "wavespeed")))
+        XCTAssertTrue(MemberChat.isRefusal(ApiError("members_claude_off", "x")))
+        XCTAssertTrue(MemberChat.isRefusal(code: "over_vendor_day_limit"))
+        XCTAssertFalse(MemberChat.isRefusal(ApiError("offline", "x")), "a dropped connection can be tried again")
+        XCTAssertFalse(MemberChat.isRefusal(URLError(.timedOut)))
+    }
+
     func testEvents() {
         XCTAssertEqual(MemberChat.event(.text("Hi")), .text(delta: "Hi"))
         XCTAssertEqual(MemberChat.event(.tool(id: "t1", name: "list_models", status: "done", summary: "3 models")),

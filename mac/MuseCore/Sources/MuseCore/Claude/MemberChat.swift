@@ -52,6 +52,11 @@ public enum MemberChat {
         }
     }
 
+    /// Refusals that sending again can't fix (bundle 52): the chat shows the line and no Try again.
+    public static let refusalCodes: Set<String> = ["insufficient_tokens", "members_claude_off", "over_vendor_day_limit"]
+    public static func isRefusal(_ error: Error) -> Bool { (error as? ApiError).map { refusalCodes.contains($0.code) } ?? false }
+    public static func isRefusal(code: String) -> Bool { refusalCodes.contains(code) }
+
     /// These lines are shown as they are (the chat's error filter would otherwise reword them).
     public static func isPlain(_ s: String) -> Bool {
         s == offLine || s == dayLimit || s.hasPrefix("Not enough ") || s.hasSuffix("ask the studio owner")
