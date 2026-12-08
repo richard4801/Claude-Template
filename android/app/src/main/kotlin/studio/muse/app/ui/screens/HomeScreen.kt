@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -128,7 +129,11 @@ fun HomeScreen() {
                 T("MUSE", m.scale.title.copy(fontFamily = m.scale.displayFamily), m.roles.ink)
                 Spacer(Modifier.weight(1f))
                 // Performance: from HomeState (equal states are skipped), not the whole studio state, which changes on every live event.
-                BalancePill(creditLabel(s.wallet, s.balance)) { nav.go(Routes.CREDITS) }
+                // Per-vendor money: the server's total when it has one (a member's spendable vendor credit; the owner's vendors).
+                val balances by c.repo.balances.collectAsState()
+                LaunchedEffect(s.wallet?.tokens, s.balance.balance) { c.repo.loadBalances() }
+                val top = topBalance(balances)
+                BalancePill(top ?: creditLabel(s.wallet, s.balance)) { nav.go(if (top != null) Routes.SETTINGS_BALANCES else Routes.CREDITS) }
                 BarButton("bell", "Notifications", { vm.bell() })
             }
             Column(

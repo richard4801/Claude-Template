@@ -65,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -157,6 +158,8 @@ fun rememberClaudeChatStore(contextKind: String, contextId: String): ClaudeChatS
     val c = LocalContainer.current
     val scope = rememberCoroutineScope()
     val store = remember(c, contextKind, contextId) { ClaudeChatStore({ c.repo.api.claude }, scope, contextKind, contextId) }
+    val prefs by c.prefs.collectAsState()
+    LaunchedEffect(store, prefs.owner) { store.setOwner(prefs.owner) }
     LaunchedEffect(store) { store.load() }
     LaunchedEffect(store) { c.repo.live.collect { store.onLive(it) } }
     return store
@@ -245,7 +248,8 @@ private fun rows(ui: ClaudeChatUi, items: List<ChatItem>, now: Long): List<ChatR
     val t = ui.turn
     if (t != null && t.active && (prev == null || prev is ChatItem.User)) out += ChatRow.Thinking(if (t.state == "queued" && !t.api) ClaudeText.WAITING else "Claude is working…")
     ClaudeText.ended(t)?.let { out += ChatRow.Ended(it, t?.state == "failed") }
-    if (Fallback.decide(ui.status, ui.refusal, ui.contextKind) != null && t?.active != true) out += ChatRow.Offline
+    // The Mac relay's fallback card is the owner's; a member's turns run on the server.
+    if (ui.owner && !ui.viaServer && Fallback.decide(ui.status, ui.refusal, ui.contextKind) != null && t?.active != true) out += ChatRow.Offline
     ui.notice?.let { out += ChatRow.Notice(ChatClean.error(it, "Couldn't send that. Try again.")) }
     return out
 }
@@ -338,7 +342,11 @@ fun ClaudeChatContent(ui: ClaudeChatUi, title: String, actions: ClaudeChatAction
                 }
             }
         }
-        ChatComposer(ui, actions, horizontal, compact)
+        // Members' Claude off: one plain line instead of a composer that can't send.
+        val off = ui.memberOff
+        if (off != null) Box(Modifier.fillMaxWidth().padding(horizontal = horizontal, vertical = MuseSpace.s3).testTag("member_claude_off")) {
+            T(off, m.scale.caption, m.roles.ink2)
+        } else ChatComposer(ui, actions, horizontal, compact)
     }
     }
 }

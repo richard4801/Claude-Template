@@ -340,7 +340,60 @@ class MuseRepository(
     }
 
     /** The words for a failure. Member privacy: a member's 404 means it was taken away ("This isn't available to you anymore"). */
-    fun errorText(e: ApiException): String = if (memberGone(e.code)) PrivacyText.NOT_AVAILABLE else ErrorText.of(e)
+    fun errorText(e: ApiException): String = when {
+        memberGone(e.code) -> PrivacyText.NOT_AVAILABLE
+        // Per-vendor money: "Not enough WaveSpeed credit · ask the studio owner to add more" (members), the room left on a
+        // vendor (owner), a vendor's day limit or members' Claude switched off: the plain line.
+        else -> VendorText.refusal(e.code, e.message, e.vendor, !isOwner()) ?: ErrorText.of(e)
+    }
+
+    // ---- Per-vendor money (plans/api.md "Per-vendor money and members' Claude")
+
+    private val _balances = MutableStateFlow<BalancesView?>(null)
+    /** GET /v1/balances: the owner's vendor accounts or a member's credit (null until loaded, or on an older server). */
+    val balances: StateFlow<BalancesView?> = _balances
+    private val _balanceHistory = MutableStateFlow<List<BalanceHistoryItem>>(emptyList())
+    val balanceHistory: StateFlow<List<BalanceHistoryItem>> = _balanceHistory
+    private val _balancesError = MutableStateFlow<String?>(null)
+    val balancesError: StateFlow<String?> = _balancesError
+
+    /** Balances and their history. An older server has none: the screen says so, and the top bar keeps the old figure. */
+    suspend fun loadBalances(fresh: Boolean = false) {
+        val a = api
+        try {
+            _balances.value = a.balances(fresh)
+            _balancesError.value = null
+        } catch (e: ApiException) {
+            _balancesError.value = if (e.code in setOf("not_found", "http_404")) "This server doesn't report balances yet" else ErrorText.of(e)
+        }
+        runCatching { a.balanceHistory(null, null, 50) }.onSuccess { _balanceHistory.value = it }
+    }
+
+    /** Owner: credit onto a vendor (or back). `tokens` > 0 moves unassigned credit onto [vendor], < 0 back. */
+    suspend fun assignCredit(m: Member, vendor: String, usd: Double): Boolean {
+        val rate = _state.value.wallet?.tokenUsd ?: Credit.DEFAULT_TOKEN_USD
+        val tokens = (if (usd < 0) -1 else 1) * Credit.tokensFor(kotlin.math.abs(usd), rate)
+        if (tokens == 0L) { toast("Enter an amount, like 5.00"); return false }
+        val (r, err) = attemptInline { assignCredit(m.id, vendor, tokens) }
+        if (r == null) { toast(err ?: "Couldn't move the credit"); return false }
+        putMemberMoney(r)
+        toast(if (tokens > 0) "Moved ${Credit.money(kotlin.math.abs(usd))} of ${m.shortName}'s unassigned credit onto ${VendorText.name(vendor)}"
+            else "Moved ${Credit.money(kotlin.math.abs(usd))} of ${m.shortName}'s ${VendorText.name(vendor)} credit back to unassigned")
+        loadBalances()
+        return true
+    }
+
+    /** Owner: a member's daily cap on one vendor (null: no cap of its own). */
+    suspend fun setVendorCap(m: Member, vendor: String, usd: Double?): Boolean {
+        val (r, err) = attemptInline { setVendorCap(m.id, vendor, usd) }
+        if (r == null) { toast(err ?: "Couldn't save the cap"); return false }
+        putMemberMoney(r)
+        toast(usd?.let { "${m.shortName} · ${VendorText.name(vendor)} cap ${Credit.money(it)} a day" } ?: "${m.shortName} · no ${VendorText.name(vendor)} cap")
+        return true
+    }
+
+    /** A member changed by a money call: the studio's people list follows. */
+    fun putMemberMoney(m: Member) = _members.update { list -> if (list.any { it.id == m.id }) list.map { if (it.id == m.id) m else it } else list + m }
     private fun memberGone(code: String) = !isOwner() && code in setOf("not_found", "http_404")
 
     // ---- Member privacy: Mine / Everyone (owner) and the studio's people
@@ -741,11 +794,11 @@ class MuseRepository(
     suspend fun invites() = attempt { listInvites() }
 
     /** Owner → member. The server refuses over-allocation with a message saying what the studio balance has free. */
-    suspend fun transfer(member: Member, tokens: Long, note: String?) =
-        attemptInline { transfer(TransferRequest(member.id, tokens, note?.ifBlank { null })) }.also { (r, _) -> r?.let { res -> _state.update { it.copy(wallet = res.wallet) }; refreshBalance() } }
+    suspend fun transfer(member: Member, tokens: Long, note: String?, vendor: String? = null) =
+        attemptInline { transfer(TransferRequest(member.id, tokens, note?.ifBlank { null }, vendor)) }.also { (r, _) -> r?.let { res -> _state.update { it.copy(wallet = res.wallet) }; refreshBalance() } }
 
-    suspend fun reclaim(member: Member, tokens: Long, note: String?) =
-        attemptInline { reclaim(ReclaimRequest(member.id, tokens, note?.ifBlank { null })) }.also { (r, _) -> r?.let { res -> _state.update { it.copy(wallet = res.wallet) }; refreshBalance() } }
+    suspend fun reclaim(member: Member, tokens: Long, note: String?, vendor: String? = null) =
+        attemptInline { reclaim(ReclaimRequest(member.id, tokens, note?.ifBlank { null }, vendor)) }.also { (r, _) -> r?.let { res -> _state.update { it.copy(wallet = res.wallet) }; refreshBalance() } }
 
     suspend fun patchMember(id: String, patch: MemberPatch) = attemptInline { patchMember(id, patch) }
     suspend fun createInvite(email: String?) = attemptInline { createInvite(CreateInviteRequest(email = email?.trim()?.ifBlank { null })) }

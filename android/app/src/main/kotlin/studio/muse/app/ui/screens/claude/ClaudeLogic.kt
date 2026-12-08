@@ -129,7 +129,13 @@ data class ClaudeChatUi(
     val sessions: Boolean = false,
     /** The Claude models to pick from (null: not loaded, or an older server: the model and effort chips hide). */
     val models: studio.muse.app.data.ClaudeModelList? = null,
+    /** The signed-in person is the studio owner. A member's turns run on the server, never through the owner's Mac. */
+    val owner: Boolean = true,
 ) {
+    /** Members' Claude (2026-12-08): this panel runs turns on the server (a member, or an owner with no Claude Code on a Mac). */
+    val viaServer get() = studio.muse.app.data.MemberChat.usesServer(owner, status?.mac?.ready == true, status?.membersInApp)
+    /** The one line a member sees instead of the composer while Claude isn't on for members (null otherwise). */
+    val memberOff get() = studio.muse.app.data.MemberChat.offNotice(owner, status?.membersInApp)
     /** The open chat's model and effort (effort only with the levels its model takes). */
     val choice get() = studio.muse.app.data.ClaudeModelChoice.of(models, thread)
     val busy get() = turn?.active == true

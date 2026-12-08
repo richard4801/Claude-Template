@@ -50,7 +50,7 @@ jobs:
           --tests '*ClaudeChatScreenshotTest*model_effort*'
           --tests '*SuiteRedesignScreenshotTest*' --tests '*SuiteNewSwapScreenshotTest*'
           --tests '*SuitePhotoScreenshotTest*' --tests '*SuiteLongPromptTest*'
-          --tests '*ProvidersScreenshotTest*' --tests '*MemberPrivacyScreenshotTest*'
+          --tests '*ProvidersScreenshotTest*' --tests '*MemberPrivacyScreenshotTest*' --tests '*VendorMoneyScreenshotTest*'
 
       # Release key from repository secrets when they exist (decoded to a temp file, never printed); otherwise the
       # build falls back to the debug key (android/app/build.gradle.kts).
@@ -128,5 +128,6 @@ jobs:
             android/app/build/outputs/roborazzi/suite_longprompt_*.png
             android/app/build/outputs/roborazzi/providers_*.png
             android/app/build/outputs/roborazzi/privacy_*.png
+            android/app/build/outputs/roborazzi/money_*.png
           if-no-files-found: ignore
           retention-days: 14

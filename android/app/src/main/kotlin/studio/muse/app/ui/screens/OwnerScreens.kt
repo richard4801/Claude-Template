@@ -280,7 +280,26 @@ private fun MemberCard(vm: OwnerViewModel, mem: Member, open: Boolean, s: OwnerS
             Ic(if (open) "check" else "chev", 16.dp, m.roles.ink2)
         }
         MemberModels(mem)
+        MemberVendors(mem)
         if (open) MemberEditor(vm, mem, s)
+    }
+}
+
+/** Per-vendor money (owner 2026-12-08): where this member's credit is, and the "By vendor" sheet that changes it. */
+@Composable
+private fun MemberVendors(mem: Member) {
+    val c = LocalContainer.current
+    val people by c.repo.members.collectAsState()
+    val live = people.firstOrNull { it.id == mem.id } ?: mem
+    var open by remember(mem.id) { mutableStateOf(false) }
+    val r = muse.roles
+    Column(Modifier.testTag("member_vendor_row_${mem.id}"), verticalArrangement = Arrangement.spacedBy(MuseSpace.s1)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MuseSpace.s2)) {
+            Ic("wallet", 16.dp, r.ink2)
+            T(vendorSummary(live), muse.scale.caption, r.ink2, Modifier.weight(1f), maxLines = 1)
+        }
+        if (open) MemberVendorCreditPanel(live) { open = false }
+        else TextAction("By vendor", { open = true })
     }
 }
 

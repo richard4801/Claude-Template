@@ -638,6 +638,8 @@ data class Wallet(
     val availableToSend: Double? = null,
     val studioBalance: Double? = null,
     val membersUnspentUsd: Double? = null,
+    /** A member's credit on no vendor yet: not spendable until the owner assigns it (per-vendor money, 2026-12-08). */
+    val unassignedTokens: Long = 0,
 ) {
     val owner get() = role == "owner"
     /** Tokens the owner can send right now. */
@@ -688,8 +690,15 @@ data class Member(
     val createdAt: Long = 0,
     /** The models the owner handed this member (member privacy, 2026-11-28); empty for owners and older servers. */
     val assignedModels: List<AssignedModel> = emptyList(),
+    /** Per-vendor money (2026-12-08): credit on each vendor, and what's on none yet (not spendable until assigned).
+     *  [tokens]/[usd] include both. Older servers: no vendors, and all of [tokens] unassigned. */
+    val vendors: List<MemberVendor> = emptyList(),
+    val unassignedTokens: Long? = null,
+    val spendableTokens: Long? = null,
 ) {
     val owner get() = role == "owner"
+    /** Unassigned tokens (an older server: all of them). */
+    val unassigned get() = unassignedTokens ?: tokens
     /** The part of the email before the @, for short labels ("Made by maya"). */
     val shortName get() = email.substringBefore('@').ifBlank { email }
 }
@@ -709,10 +718,10 @@ data class ModelIdsBody(val modelIds: List<String>)
 data class UserIdsBody(val userIds: List<String>)
 
 @Serializable
-data class TransferRequest(val toUserId: String, val tokens: Long, val note: String? = null)
+data class TransferRequest(val toUserId: String, val tokens: Long, val note: String? = null, /** Onto this vendor; null = unassigned. */ val vendor: String? = null)
 
 @Serializable
-data class ReclaimRequest(val fromUserId: String, val tokens: Long, val note: String? = null)
+data class ReclaimRequest(val fromUserId: String, val tokens: Long, val note: String? = null, /** Off this vendor; null = unassigned. */ val vendor: String? = null)
 
 @Serializable
 data class WalletMemberResponse(val wallet: Wallet, val member: Member)
@@ -1187,9 +1196,10 @@ data class CreatePostRequest(
 data class DevFailRequest(val failNext: Boolean)
 
 @Serializable
-data class ErrorBody(val error: String, val code: String? = null)
+data class ErrorBody(val error: String, val code: String? = null, /** The vendor a money refusal is about (per-vendor money). */ val vendor: String? = null)
 
-class ApiException(val code: String, message: String) : Exception(message) {
+/** [vendor]: the vendor a money refusal is about (402 insufficient_tokens / over_vendor_balance / over_vendor_day_limit). */
+class ApiException(val code: String, message: String, val vendor: String? = null) : Exception(message) {
     /** The server restarting or the network dropping: worth retrying in a moment (polls keep going). */
     val transient: Boolean get() = code in TRANSIENT
 

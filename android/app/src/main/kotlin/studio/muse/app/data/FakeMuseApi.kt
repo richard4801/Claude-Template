@@ -133,8 +133,72 @@ class FakeMuseApi(
     /** Test hook: list models as this member sees them (null: the owner). */
     @Volatile var memberView: String? = null
 
-    private fun withAssigned(m: Member): Member =
-        m.copy(assignedModels = models.filter { !it.archived && m.id in handedTo[it.id].orEmpty() }.map { AssignedModel(it.id, it.name) })
+    private fun withAssigned(m: Member): Member {
+        val on = vendorTokens[m.id].orEmpty()
+        val vendors = on.filterValues { it > 0 }.map { (v, t) -> MemberVendor(v, VendorText.name(v), t, t * tokenUsd, capPerDayUsd = vendorCaps[m.id]?.get(v)) }
+        val onVendors = vendors.sumOf { it.tokens }
+        return m.copy(assignedModels = models.filter { !it.archived && m.id in handedTo[it.id].orEmpty() }.map { AssignedModel(it.id, it.name) },
+            vendors = vendors, unassignedTokens = (m.tokens - onVendors).coerceAtLeast(0), spendableTokens = onVendors)
+    }
+
+    // ---------------------------------------------------------------- per-vendor money (demo mode)
+
+    /** Each member's credit per vendor, in tokens (maya starts with WaveSpeed and Anthropic credit, the rest unassigned). */
+    private val vendorTokens: MutableMap<String, MutableMap<String, Long>> = mutableMapOf("u_maya" to mutableMapOf("wavespeed" to 80L, "anthropic" to 40L))
+    private val vendorCaps: MutableMap<String, MutableMap<String, Double>> = mutableMapOf("u_maya" to mutableMapOf("anthropic" to 1.0))
+
+    override suspend fun balances(fresh: Boolean): BalancesView = lock.withLock {
+        val asMember = debugWallet?.takeIf { !it.owner }?.userId
+        if (asMember != null) {
+            val m = members.firstOrNull { it.id == asMember }?.let(::withAssigned)
+            val vendors = m?.vendors.orEmpty().map { v ->
+                val spent = if (v.vendor == "wavespeed") 0.42 else 0.12
+                MemberVendorBalance(v.vendor, v.shownName, loadedUsd = v.usd + spent, spentUsd = spent, leftUsd = v.usd, leftTokens = v.tokens,
+                    capPerDayUsd = v.capPerDayUsd, todayUsd = if (v.vendor == "anthropic") 0.12 else 0.0)
+            }
+            val left = (m?.unassigned ?: 0L) * tokenUsd
+            return@withLock BalancesView.Member(MemberBalances(MemberTotal(vendors.sumOf { it.leftUsd }), vendors,
+                UnassignedCredit(left, m?.unassigned ?: 0L, note = if (left > 0.004) VendorText.UNASSIGNED_NOTE else null), tokenUsd))
+        }
+        val given = members.map(::withAssigned)
+        fun allocated(v: String) = given.sumOf { m -> m.vendors.firstOrNull { it.vendor == v }?.usd ?: 0.0 }
+        val live = mapOf("wavespeed" to 18.20, "fal" to 2.55, "muapi" to 4.10)
+        val vendors = VendorText.IDS.filter { it in setOf("replicate", "fal", "wavespeed", "muapi", "anthropic") }.map { v ->
+            val bal = live[v]
+            VendorBalance(v, VendorText.name(v), bal, if (bal != null) "simulated" else "unavailable",
+                if (bal == null) "Balance not available from ${VendorText.name(v)}" else null, now(), allocated(v), bal?.let { it - allocated(v) },
+                spentMonthUsd = mapOf("wavespeed" to 6.40, "replicate" to 3.12, "anthropic" to 1.85)[v] ?: 0.0, estimatedMonthUsd = if (v == "replicate") 3.12 else 0.0)
+        }
+        val missing = vendors.filter { it.balanceUsd == null }.map { it.shownName }
+        val total = vendors.sumOf { it.balanceUsd ?: 0.0 }
+        BalancesView.Owner(OwnerBalances(OwnerTotal(total, missing.isEmpty(), missing, VendorText.ownerTotal(OwnerTotal(total, missing.isEmpty(), missing))),
+            vendors, given.sumOf { it.unassigned * tokenUsd }, VendorText.UNASSIGNED_NOTE, tokenUsd))
+    }
+
+    override suspend fun balanceHistory(vendor: String?, userId: String?, limit: Int): List<BalanceHistoryItem> = lock.withLock {
+        val t = now()
+        listOf(
+            BalanceHistoryItem("h1", t - 40 * 60_000L, "charge", "wavespeed", "WaveSpeed", -0.42, "actual", note = "Swap · Rooftop walk"),
+            BalanceHistoryItem("h2", t - 3 * 3_600_000L, "charge", "anthropic", "Anthropic", -0.12, "actual", note = "Claude chat"),
+            BalanceHistoryItem("h3", t - 26 * 3_600_000L, "charge", "replicate", "Replicate", -0.30, "estimated", note = "Shot · Kick test"),
+            BalanceHistoryItem("h4", t - 50 * 3_600_000L, "credit", "wavespeed", "WaveSpeed", 5.0, "actual", note = "Added by the studio owner"),
+        ).filter { vendor == null || it.vendor == vendor }.take(limit)
+    }
+
+    override suspend fun assignCredit(userId: String, vendor: String, tokens: Long): Member = lock.withLock {
+        val m = withAssigned(member(userId))
+        val on = vendorTokens.getOrPut(userId) { mutableMapOf() }
+        if (tokens > 0 && tokens > m.unassigned) throw ApiException("bad_request", "They have ${Pricing.money(m.unassigned * tokenUsd)} unassigned")
+        if (tokens < 0 && -tokens > (on[vendor] ?: 0L)) throw ApiException("bad_request", "They have ${Pricing.money((on[vendor] ?: 0L) * tokenUsd)} on ${VendorText.name(vendor)}")
+        on[vendor] = (on[vendor] ?: 0L) + tokens
+        withAssigned(member(userId))
+    }
+
+    override suspend fun setVendorCap(memberId: String, vendor: String, capPerDay: Double?): Member = lock.withLock {
+        val caps = vendorCaps.getOrPut(memberId) { mutableMapOf() }
+        if (capPerDay == null) caps.remove(vendor) else caps[vendor] = capPerDay
+        withAssigned(member(memberId))
+    }
 
     override suspend fun setMemberModels(memberId: String, modelIds: List<String>): Member = lock.withLock {
         if (memberView != null) throw ApiException("owner_only", "Only the studio owner can hand over models")
@@ -1193,15 +1257,21 @@ class FakeMuseApi(
         if (req.tokens > w.tokens) throw ApiException("over_allocation", "You can send at most ${w.tokens} tokens (${Pricing.money(w.usd.coerceAtLeast(0.0))}): the rest of the studio balance is already with members or on hold")
         val n = m.copy(tokens = m.tokens + req.tokens, usd = (m.tokens + req.tokens) * tokenUsd)
         members[members.indexOf(m)] = n
-        WalletMemberResponse(ownerWallet(), n)
+        req.vendor?.let { v -> val on = vendorTokens.getOrPut(m.id) { mutableMapOf() }; on[v] = (on[v] ?: 0L) + req.tokens }
+        WalletMemberResponse(ownerWallet(), withAssigned(n))
     }
 
     override suspend fun reclaim(req: ReclaimRequest): WalletMemberResponse = lock.withLock {
         val m = member(req.fromUserId)
         if (req.tokens > m.tokens) throw ApiException("bad_request", "They have ${m.tokens} unused tokens")
+        req.vendor?.let { v ->
+            val on = vendorTokens.getOrPut(m.id) { mutableMapOf() }
+            if (req.tokens > (on[v] ?: 0L)) throw ApiException("bad_request", "They have ${Pricing.money((on[v] ?: 0L) * tokenUsd)} on ${VendorText.name(v)}")
+            on[v] = (on[v] ?: 0L) - req.tokens
+        }
         val n = m.copy(tokens = m.tokens - req.tokens, usd = (m.tokens - req.tokens) * tokenUsd)
         members[members.indexOf(m)] = n
-        WalletMemberResponse(ownerWallet(), n)
+        WalletMemberResponse(ownerWallet(), withAssigned(n))
     }
 
     override suspend fun patchMember(memberId: String, patch: MemberPatch): Member = lock.withLock {

@@ -26,6 +26,9 @@ class ClaudeChatStore(private val api: () -> ClaudeApi, private val scope: Corou
     /** Tests and previews. */
     fun set(ui: ClaudeChatUi) { _ui.value = ui }
 
+    /** Who is signed in: a member's turns go through the server (members' Claude), never the owner's Mac. */
+    fun setOwner(owner: Boolean) = _ui.update { it.copy(owner = owner) }
+
     /** WS18: the Suite's own sessions (each chat is bound to a shared draft); null for Recreate, Edit and Camera. */
     class SessionHooks(val newChat: suspend () -> Unit, val open: suspend (ClaudeThread) -> Unit, val deleted: suspend (next: ClaudeThread?) -> Unit)
     var hooks: SessionHooks? = null
@@ -234,6 +237,9 @@ class ClaudeChatStore(private val api: () -> ClaudeApi, private val scope: Corou
         if (t.isEmpty() && images.isEmpty()) return false
         if (u.busy) { _ui.update { it.copy(notice = "Claude is still answering · wait or press Stop") }; return false }
         if (u.uploading) { _ui.update { it.copy(notice = "Wait for the images to finish uploading") }; return false }
+        // Members' Claude: a member never goes through the owner's Mac relay. Off for members: the plain line, nothing sent.
+        u.memberOff?.let { line -> _ui.update { it.copy(notice = line) }; return false }
+        if (!u.owner || u.viaServer) return serverTurn(thread.id, t)
         // Images that failed stay in the composer (for "Send as JPEG" or Remove); the rest go with the message.
         val sent = u.attachments.filter { it.error == null }
         _ui.update { it.copy(turn = LiveTurn(null, "queued", "phone", t), draft = if (text == u.draft || t == u.draft.trim()) "" else it.draft, notice = null, refusedText = null,
@@ -269,7 +275,8 @@ class ClaudeChatStore(private val api: () -> ClaudeApi, private val scope: Corou
         val u = _ui.value
         if (u.busy || u.turn?.state != "failed") return false
         val text = ChatReducer.lastUserText(u) ?: return false
-        return if (u.turn.api) { _ui.update { it.copy(refusedText = text) }; useApiKey() } else send(text)
+        // A member's (or a server-run) turn goes again on the server; only the owner's studio-key fallback uses api-turn.
+        return if (u.turn.api && u.owner && !u.viaServer) { _ui.update { it.copy(refusedText = text) }; useApiKey() } else send(text)
     }
 
     /** Stop: the Mac interrupts the turn; the API fallback's stream is cancelled. */
@@ -282,9 +289,29 @@ class ClaudeChatStore(private val api: () -> ClaudeApi, private val scope: Corou
         scope.launch { runCatching { api().stop(id) }.onFailure { e -> _ui.update { it.copy(notice = e.message, turn = it.turn?.copy(stopping = false)) } } }
     }
 
+    /** Members' Claude (2026-12-08): the turn streams from the server (POST /v1/claude/chats/:id/turn). Text only; a
+     *  refusal ends the turn with its plain line ("Not enough Anthropic credit · ask the studio owner to add more"). */
+    private fun serverTurn(chatId: String, text: String): Boolean {
+        if (text.isEmpty()) { _ui.update { it.copy(notice = "Write a message first") }; return false }
+        _ui.update { it.copy(turn = LiveTurn(null, "running", "phone", text, api = true), draft = "", refusedText = null, refusal = null, notice = null) }
+        apiJob = scope.launch {
+            try {
+                api().chatTurn(chatId, text).collect { ev ->
+                    val shown = if (ev.type == "error") ev.copy(error = studio.muse.app.data.MemberChat.words(ev.code, ev.error)) else ev
+                    _ui.update { ChatReducer.api(it, shown) }
+                }
+            } finally {
+                _ui.update { x -> x.turn?.takeIf { it.api && it.active }?.let { x.copy(turn = it.copy(state = "done")) } ?: x }
+                runCatching { reload() }
+            }
+        }
+        return true
+    }
+
     /** "Use the studio API key": the refused text (or the composer) through POST …/api-turn, billed per use. */
     fun useApiKey(): Boolean {
         val u = _ui.value
+        if (!u.owner) return false // the studio-key fallback is the owner's
         val thread = u.thread ?: return false
         val t = (u.refusedText ?: u.draft).trim()
         val images = u.attachments.filter { it.error == null }.mapNotNull { it.uploadId }

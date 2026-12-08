@@ -116,6 +116,10 @@ interface MuseService {
     @GET("v1/posts") suspend fun postsScoped(@Query("state") state: String?, @Query("scope") scope: String): List<Post>
     @GET("v1/suite/queue") suspend fun suiteQueueScoped(@Query("scope") scope: String): List<QueuedShot>
     @PATCH("v1/members/{id}") suspend fun patchMember(@Path("id") id: String, @Body r: JsonObject): Member
+    @GET("v1/balances") suspend fun balances(@Query("fresh") fresh: String?): JsonObject
+    @GET("v1/balances/history") suspend fun balanceHistory(@Query("vendor") vendor: String?, @Query("userId") userId: String?, @Query("limit") limit: Int): BalanceHistory
+    @POST("v1/wallets/assign") suspend fun assignCredit(@Body r: AssignBody): MemberReply
+    @PATCH("v1/members/{id}/vendors/{vendor}") suspend fun setVendorCap(@Path("id") id: String, @Path("vendor") vendor: String, @Body r: JsonObject): Member
     @POST("v1/wallets/transfer") suspend fun transfer(@Body r: TransferRequest): WalletMemberResponse
     @POST("v1/wallets/reclaim") suspend fun reclaim(@Body r: ReclaimRequest): WalletMemberResponse
     @GET("v1/settings/studio") suspend fun studioSettings(): StudioSettings
@@ -375,7 +379,7 @@ class HttpMuseApi(baseUrl: String, private val uploadMode: UploadMode = UploadMo
         val body = runCatching { e.response()?.errorBody()?.string() }.getOrNull()
         val err = runCatching { json.decodeFromString(ErrorBody.serializer(), body ?: "") }.getOrNull()
         val code = err?.code ?: ErrorText.codeOf(e.code())
-        throw ApiException(code, err?.error?.takeIf { it.isNotBlank() } ?: ErrorText.http(e.code()))
+        throw ApiException(code, err?.error?.takeIf { it.isNotBlank() } ?: ErrorText.http(e.code()), err?.vendor)
     } catch (e: java.net.SocketTimeoutException) {
         throw ApiException("still_working", "This is taking longer than usual. It keeps going on the server; the results will appear in the Library.")
     } catch (e: java.io.IOException) {
@@ -520,6 +524,10 @@ class HttpMuseApi(baseUrl: String, private val uploadMode: UploadMode = UploadMo
         OwnerScope.of(scope)?.let { sc -> shared("posts?$state&${sc.id}") { call { postsScoped(state, sc.id) }.map { it.abs() } } } ?: listPosts(state)
     override suspend fun suiteQueue(scope: String?) = OwnerScope.of(scope)?.let { sc -> call { suiteQueueScoped(sc.id) } } ?: suiteQueue()
     override suspend fun transfer(req: TransferRequest) = call { transfer(req) }
+    override suspend fun balances(fresh: Boolean): BalancesView = BalancesView.decode(json, call { balances(if (fresh) "1" else null) })
+    override suspend fun balanceHistory(vendor: String?, userId: String?, limit: Int) = call { balanceHistory(vendor, userId, limit) }.items
+    override suspend fun assignCredit(userId: String, vendor: String, tokens: Long) = call { assignCredit(AssignBody(userId, vendor, tokens)) }.member
+    override suspend fun setVendorCap(memberId: String, vendor: String, capPerDay: Double?) = call { setVendorCap(memberId, vendor, vendorCapBody(capPerDay)) }
     override suspend fun reclaim(req: ReclaimRequest) = call { reclaim(req) }
     override suspend fun patchMember(memberId: String, patch: MemberPatch) = call {
         patchMember(memberId, buildJsonObject {

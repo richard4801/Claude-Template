@@ -118,6 +118,8 @@ data class ApiFallbackStatus(val available: Boolean = false, val enabled: Boolea
 data class ClaudePlanStatus(
     val mac: MacClaudeStatus = MacClaudeStatus(), val apiFallback: ApiFallbackStatus = ApiFallbackStatus(),
     val connectorUrl: String = "", val openInClaudeUrl: String = "",
+    /** Members' Claude in the app (per-vendor money, 2026-12-08); null on older servers. */
+    val membersInApp: ClaudeMembersInApp? = null,
 )
 
 /** What a `mac_offline` refusal carries. */
@@ -186,6 +188,11 @@ interface ClaudeApi {
     suspend fun setChatModel(id: String, model: String?): Unit = throw ApiException("not_found", "This server has no model choice yet")
     /** The chat's effort level (null: the last choice, else the model's default). A pick is also the person's last choice. */
     suspend fun setChatEffort(id: String, effort: String?): Unit = throw ApiException("not_found", "This server has no effort choice yet")
+    /** Members' Claude (2026-12-08): POST /v1/claude/chats/:id/turn (SSE) on the studio's key, paid from the member's
+     *  Anthropic credit. Never the owner's Mac relay. */
+    fun chatTurn(chatId: String, text: String): Flow<ChatEvent> = flowOf(ChatEvent("error", code = "not_found", error = "This server can't run Claude for members yet"))
+    /** Owner: PATCH /v1/claude/settings {membersEnabled, membersModel}. */
+    suspend fun setMembersClaude(patch: ClaudeMembersPatch): ClaudePlanStatus = throw ApiException("not_found", "This server can't run Claude for members yet")
 
     object Unsupported : ClaudeApi {
         private fun no(): Nothing = throw ApiException("unsupported", "Claude chat needs the studio server")
@@ -313,9 +320,18 @@ class HttpClaudeApi(baseUrl: String, private val client: OkHttpClient, private v
 
     private fun body(text: String, attachments: List<String>) = TextBody(text, attachments.takeIf { it.isNotEmpty() }?.map { UploadRef(it) })
 
-    override fun apiTurn(threadId: String, text: String, attachments: List<String>): Flow<ChatEvent> = callbackFlow {
-        val req = Request.Builder().url(base + "v1/claude/threads/${enc(threadId)}/api-turn")
-            .post(json.encodeToString(TextBody.serializer(), body(text, attachments)).toRequestBody(jsonType)).build()
+    override suspend fun setMembersClaude(patch: ClaudeMembersPatch) = call("PATCH", "v1/claude/settings", patch.body().toString(), ClaudePlanStatus.serializer())
+
+    override fun chatTurn(chatId: String, text: String): Flow<ChatEvent> =
+        sse("v1/claude/chats/${enc(chatId)}/turn", JsonObject(mapOf("text" to JsonPrimitive(text))).toString())
+
+    override fun apiTurn(threadId: String, text: String, attachments: List<String>): Flow<ChatEvent> =
+        sse("v1/claude/threads/${enc(threadId)}/api-turn", json.encodeToString(TextBody.serializer(), body(text, attachments)))
+
+    /** A streamed turn: each SSE `data` is a ChatEvent; a refusal (non-2xx) ends it as one error event with its code. */
+    private fun sse(path: String, body: String): Flow<ChatEvent> = callbackFlow {
+        val req = Request.Builder().url(base + path).header("Accept", "text/event-stream")
+            .post(body.toRequestBody(jsonType)).build()
         val sse = client.newBuilder().readTimeout(60, TimeUnit.SECONDS).build()
         val source = EventSources.createFactory(sse).newEventSource(req, object : EventSourceListener() {
             override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {

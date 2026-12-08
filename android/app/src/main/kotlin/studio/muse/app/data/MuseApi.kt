@@ -122,6 +122,16 @@ interface MuseApi {
     suspend fun transfer(req: TransferRequest): WalletMemberResponse
     suspend fun reclaim(req: ReclaimRequest): WalletMemberResponse
     suspend fun patchMember(memberId: String, patch: MemberPatch): Member
+
+    // Per-vendor money (plans/api.md "Per-vendor money and members' Claude"). Defaults: an older server without it.
+    /** GET /v1/balances ([fresh]: owner only, skips the server's 60 s cache). */
+    suspend fun balances(fresh: Boolean = false): BalancesView = throw ApiException("not_found", "This server doesn't report balances yet")
+    /** GET /v1/balances/history ([vendor]: an id or "unassigned"; [userId]: owner only). */
+    suspend fun balanceHistory(vendor: String? = null, userId: String? = null, limit: Int = 50): List<BalanceHistoryItem> = emptyList()
+    /** Owner: POST /v1/wallets/assign (> 0 onto the vendor, < 0 back to unassigned) → the member. */
+    suspend fun assignCredit(userId: String, vendor: String, tokens: Long): Member = throw ApiException("not_found", "This server doesn't have credit per vendor yet")
+    /** Owner: PATCH /v1/members/:id/vendors/:vendor {capPerDay} (null = no cap of its own) → the member. */
+    suspend fun setVendorCap(memberId: String, vendor: String, capPerDay: Double?): Member = throw ApiException("not_found", "This server doesn't have credit per vendor yet")
     /** The owner-loaded studio balance and its top-ups (plans/api.md "App clean-up" §4, owner only). */
     suspend fun studioBalance(): StudioBalance
     suspend fun addTopUp(req: AddTopUpRequest): StudioBalance

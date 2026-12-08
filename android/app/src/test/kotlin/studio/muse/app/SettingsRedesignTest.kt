@@ -28,7 +28,7 @@ import studio.muse.app.ui.screens.SettingsSection
 /** The settings redesign's member rules (owner-approved 2026-11-09). */
 class SettingsSectionsTest {
     @Test fun membersSeeAccountStudioAndAiOnly() {
-        assertEquals(listOf(SettingsSection.ACCOUNT, SettingsSection.STUDIO, SettingsSection.AI), SettingsSection.visible(owner = false, showAdvanced = true))
+        assertEquals(listOf(SettingsSection.ACCOUNT, SettingsSection.STUDIO, SettingsSection.BALANCES, SettingsSection.AI), SettingsSection.visible(owner = false, showAdvanced = true))
     }
 
     @Test fun advancedIsHiddenUntilTurnedOn() {

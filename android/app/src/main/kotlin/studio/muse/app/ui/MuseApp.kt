@@ -144,6 +144,7 @@ object Routes {
     const val DEFAULT_MODELS = "default-models"
     /** Settings redesign (2026-11-09): one page per section. */
     const val SETTINGS_ACCOUNT = "settings/account"; const val SETTINGS_STUDIO = "settings/studio"; const val SETTINGS_AI = "settings/ai"
+    const val SETTINGS_BALANCES = "settings/balances"
     const val SETTINGS_PROVIDERS = "settings/providers"; const val SETTINGS_APPS = "settings/apps"; const val SETTINGS_ADVANCED = "settings/advanced"
     const val SETTINGS_GPUS = "settings/gpus"; const val SETTINGS_MODEL_STATUS = "settings/model-status"
     const val PROVIDER_MODELS = "settings/providers/{id}"
@@ -280,6 +281,7 @@ fun MuseApp(
                     composable(Routes.SETTINGS_STUDIO) { studio.muse.app.ui.screens.StudioSectionScreen() }
                     composable(Routes.SETTINGS_AI) { studio.muse.app.ui.screens.AiSpendingScreen() }
                     composable(Routes.SETTINGS_PROVIDERS) { studio.muse.app.ui.screens.ProvidersScreen() }
+                    composable(Routes.SETTINGS_BALANCES) { studio.muse.app.ui.screens.BalancesScreen() }
                     composable(Routes.SETTINGS_APPS) { studio.muse.app.ui.screens.AppsDevicesScreen() }
                     composable(Routes.SETTINGS_ADVANCED) { studio.muse.app.ui.screens.AdvancedSettingsScreen() }
                     composable(Routes.SETTINGS_GPUS) { studio.muse.app.ui.screens.OwnGpusScreen() }

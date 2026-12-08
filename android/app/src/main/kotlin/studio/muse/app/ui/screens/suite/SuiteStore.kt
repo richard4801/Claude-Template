@@ -183,7 +183,8 @@ class SuiteStore(private val c: AppContainer) {
         if (s != null) { settings.value = s; load() } else if (err != null) c.repo.toast(err)
     }
 
-    private fun memberSafeText(s: String) = if (!owner && SuiteRules.PROVIDER_WORDS.containsMatchIn(s)) ErrorText.WENT_WRONG else s
+    // Per-vendor money: the member's "Not enough <Vendor> credit · ask the studio owner…" names the vendor on purpose.
+    private fun memberSafeText(s: String) = if (!owner && !studio.muse.app.data.MemberChat.isPlain(s) && SuiteRules.PROVIDER_WORDS.containsMatchIn(s)) ErrorText.WENT_WRONG else s
 
     /** Demo mode's sample storyboard, cast from the demo studio's own models. */
     private fun demoBoard(): Storyboard {

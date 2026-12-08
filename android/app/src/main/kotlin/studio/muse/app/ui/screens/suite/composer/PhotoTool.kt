@@ -197,5 +197,6 @@ class PhotoStore(private val c: AppContainer) {
     /** The prompt was backspaced to empty (owner decision 2026-11-08): the photo preset is unselected. */
     fun clearPreset() = draft.update { it.copy(presetId = null) }
 
-    private fun safe(s: String) = if (!owner && SuiteRules.PROVIDER_WORDS.containsMatchIn(s)) ErrorText.WENT_WRONG else s
+    // Per-vendor money: the member's "Not enough <Vendor> credit · ask the studio owner…" names the vendor on purpose.
+    private fun safe(s: String) = if (!owner && !studio.muse.app.data.MemberChat.isPlain(s) && SuiteRules.PROVIDER_WORDS.containsMatchIn(s)) ErrorText.WENT_WRONG else s
 }

@@ -46,6 +46,8 @@ enum class SettingsSection(val title: String, val line: String, val route: Strin
     ACCOUNT("Account", "You, how MUSE looks, and when it tells you things.", Routes.SETTINGS_ACCOUNT, false),
     STUDIO("Studio", "How new videos and photos start, the studio's prompts, and archived models.", Routes.SETTINGS_STUDIO, false),
     MEMBERS("Members", "Who works in the studio, what each person can spend, and invitations.", Routes.MEMBERS, true),
+    // Per-vendor money (2026-12-08): both see it, the owner's vendor accounts or a member's credit per provider.
+    BALANCES("Balances", "Money on each AI vendor: what's there, who has credit on it, and where it went.", Routes.SETTINGS_BALANCES, false),
     AI("AI & spending", "Your balance, spend caps and the models behind each quality.", Routes.SETTINGS_AI, false),
     PROVIDERS("Providers", "Your own accounts with AI providers. Their models join the AI Suite's model picker.", Routes.SETTINGS_PROVIDERS, true),
     APPS("Apps & devices", "Claude, Blender and your phone working with MUSE.", Routes.SETTINGS_APPS, true),

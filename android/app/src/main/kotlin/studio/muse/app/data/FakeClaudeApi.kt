@@ -39,7 +39,30 @@ class FakeClaudeApi(
     private val turns = mutableMapOf<String, ClaudeTurn>()
     private val jobs = mutableMapOf<String, Job>()
 
-    private fun statusNow() = ClaudePlanStatus(mac, fallback, CONNECTOR_URL, OPEN_IN_CLAUDE_URL)
+    /** Members' Claude in the app (per-vendor money): off until the owner switches it on. */
+    @Volatile var membersInApp = ClaudeMembersInApp(enabled = false, available = true)
+
+    private fun statusNow() = ClaudePlanStatus(mac, fallback, CONNECTOR_URL, OPEN_IN_CLAUDE_URL, membersInApp)
+
+    override suspend fun setMembersClaude(patch: ClaudeMembersPatch): ClaudePlanStatus {
+        patch.model?.id?.let { id -> if (ClaudeMembersInApp.MODELS.none { it.first == id }) throw ApiException("bad_request", "That isn't a Claude model MUSE offers") }
+        membersInApp = membersInApp.copy(enabled = patch.enabled ?: membersInApp.enabled,
+            model = patch.model?.let { it.id ?: ClaudeMembersInApp.DEFAULT_MODEL } ?: membersInApp.model)
+        pushStatus()
+        return statusNow()
+    }
+
+    /** Demo: members' Claude answers in a line when it's on; off, it refuses as the server does. */
+    override fun chatTurn(chatId: String, text: String): Flow<ChatEvent> = flow {
+        val m = membersInApp
+        if (!(m.enabled && m.available)) { emit(ChatEvent("error", code = "members_claude_off", error = "Claude in the app is off for members")); return@flow }
+        // Stored as the server stores them, so the panel's reload after the turn shows the answer.
+        store(ClaudeMessage(uid("cmsg_"), chatId, "user", "app", text, createdAt = now()))
+        emit(ChatEvent("text", delta = "Here's a start: "))
+        emit(ChatEvent("text", delta = text))
+        store(ClaudeMessage(uid("cmsg_"), chatId, "assistant", "api", "Here's a start: $text", createdAt = now()))
+        emit(ChatEvent("done", stopReason = "end_turn"))
+    }
     private fun live(l: ClaudeLive) = emit(ApiEvent("claude", op = l.op, claude = l))
     private fun pushStatus() = live(ClaudeLive("status", status = statusNow()))
 

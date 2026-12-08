@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -137,6 +138,8 @@ class ConnectionActions(
     val openDocs: (String) -> Unit = {},
     /** PATCH /v1/claude/settings {apiFallback}. */
     val setApiFallback: (Boolean) -> Unit = {},
+    /** PATCH /v1/claude/settings {membersEnabled, membersModel} (members' Claude in the app). */
+    val setMembersClaude: (studio.muse.app.data.ClaudeMembersPatch) -> Unit = {},
 )
 
 @Composable
@@ -165,6 +168,28 @@ fun ConnectionsContent(conn: Connections?, tokens: List<McpToken>, created: McpT
                     }
                     Toggle(fb?.enabled == true, { if (fb?.available == true) actions.setApiFallback(!fb.enabled) },
                         Modifier.graphicsLayer { alpha = if (fb?.available == true) 1f else .45f })
+                }
+                // Per-vendor money (2026-12-08): members' Claude runs on the studio's key and is paid from each member's
+                // Anthropic credit (Members → By vendor). Hidden on older servers.
+                claude?.membersInApp?.let { mi ->
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(m.t.line))
+                    Row(Modifier.fillMaxWidth().testTag("members_claude"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            T("Members can use Claude in the app", m.type.body.copy(fontSize = 13.5.sp), m.t.ink, weight = FontWeight.SemiBold)
+                            T(if (mi.available) "On the studio's Anthropic key. Each member pays from their Anthropic credit, which you add under Members."
+                                else "Needs ANTHROPIC_API_KEY on the server.", m.type.tiny.copy(fontSize = 12.sp), m.t.muted)
+                        }
+                        Toggle(mi.enabled, { if (mi.available) actions.setMembersClaude(studio.muse.app.data.ClaudeMembersPatch(enabled = !mi.enabled)) },
+                            Modifier.graphicsLayer { alpha = if (mi.available) 1f else .45f })
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.graphicsLayer { alpha = if (mi.enabled) 1f else .45f }) {
+                        T("Model for members", m.type.body.copy(fontSize = 13.5.sp), m.t.ink, weight = FontWeight.SemiBold)
+                        T("Sonnet unless you pick another. Each turn costs what the model's usage costs.", m.type.tiny.copy(fontSize = 12.sp), m.t.muted)
+                        studio.muse.app.ui.screens.Segmented(studio.muse.app.data.ClaudeMembersInApp.MODELS, mi.model, { id ->
+                            if (mi.enabled && id != mi.model) actions.setMembersClaude(studio.muse.app.data.ClaudeMembersPatch(
+                                model = studio.muse.app.data.ClaudeMembersPatch.Pick(id.takeIf { it != studio.muse.app.data.ClaudeMembersInApp.DEFAULT_MODEL })))
+                        })
+                    }
                 }
             }
             // Add MUSE to Claude (the custom connector, claude-editing.md part B)

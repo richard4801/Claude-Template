@@ -223,6 +223,8 @@ fun ConnectionsScreen(onBack: () -> Unit) = OwnerOnly {
         revoke = { id -> scope.launch { runCatching { api().revokeToken(id) }.onSuccess { tokens = tokens.filterNot { it.id == id }; if (created?.id == id) created = null; c.repo.toast("Token revoked") }.onFailure { error = it.message } } },
         copy = { text, msg -> clip.setText(AnnotatedString(text)); c.repo.toast(msg) },
         openDocs = { runCatching { uri.openUri(it) } },
+        setMembersClaude = { p -> scope.launch { runCatching { c.repo.api.claude.setMembersClaude(p) }.onSuccess { claude = it
+            p.enabled?.let { on -> c.repo.toast(if (on) "Members can use Claude in the app" else "Claude in the app is off for members") } }.onFailure { error = it.message } } },
         setApiFallback = { on -> scope.launch { runCatching { c.repo.api.claude.setApiFallback(on) }.onSuccess { claude = it; c.repo.toast(if (on) "API fallback on · billed per use" else "API fallback off") }.onFailure { error = it.message } } },
     ), claude)
 }
