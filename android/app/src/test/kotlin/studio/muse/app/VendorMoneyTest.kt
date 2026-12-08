@@ -128,7 +128,13 @@ class VendorMoneyTest {
         assertTrue("no role: a member's view", BalancesView.decode(json, json.parseToJsonElement("{}")) is BalancesView.Member)
         val h = json.decodeFromString(BalanceHistory.serializer(), """{"items":[{"id":"h1","at":1,"kind":"charge","vendor":"fal","usd":-0.4,"cost":"estimated","jobId":"j1"},{"id":"h2","kind":"credit","vendor":null,"usd":5}]}""")
         assertTrue(h.items[0].estimated); assertEquals("fal", h.items[0].shownName)
-        assertFalse(h.items[1].estimated); assertEquals("Unassigned", h.items[1].shownName)
+        assertFalse(h.items[1].estimated); assertEquals("Studio · Unassigned credit", h.items[1].shownName)
+        // Unassigned-credit rows: the server sends vendor "unassigned" today (null perhaps later); both are no vendor.
+        val un = json.decodeFromString(BalanceHistory.serializer(), """{"items":[{"id":"h3","kind":"credit","vendor":"unassigned","name":"Unassigned","usd":2},{"id":"h4","kind":"charge","vendor":"wavespeed","name":"","usd":-1}]}""")
+        assertNull(un.items[0].vendorId)
+        assertEquals("Studio · Unassigned credit", un.items[0].shownName)
+        assertEquals("WaveSpeed", un.items[1].shownName)
+        assertEquals("wavespeed", un.items[1].vendorId)
         assertEquals("−$0.40", VendorText.signed(-0.4)); assertEquals("+$5.00", VendorText.signed(5.0))
     }
 
@@ -222,6 +228,18 @@ class VendorMoneyTest {
         s2.setOwner(false); s2.load().join()
         s2.send("Hi")
         assertEquals("Not enough Anthropic credit · ask the studio owner to add more", s2.ui.value.turn?.error)
+        // A plain refusal offers no "Try again" (another try meets it the same way); a dropped connection does.
+        assertFalse(s2.ui.value.turn!!.retryable)
+        assertFalse(s2.retry())
+        for (code in listOf("insufficient_tokens", "members_claude_off", "over_vendor_day_limit")) assertTrue(code, MemberChat.isRefusal(code))
+        assertFalse(MemberChat.isRefusal("offline")); assertFalse(MemberChat.isRefusal(null))
+        val dropped = object : ClaudeApi by fake {
+            override fun chatTurn(chatId: String, text: String): Flow<ChatEvent> =
+                kotlinx.coroutines.flow.flowOf(ChatEvent("error", code = "offline", error = "The connection to Claude dropped"))
+        }
+        val s4 = ClaudeChatStore({ dropped }, CoroutineScope(Dispatchers.Unconfined), "suite", "a_demo")
+        s4.setOwner(false); s4.load().join(); s4.send("Hi")
+        assertTrue(s4.ui.value.turn!!.retryable)
         // The owner with a ready Mac keeps the relay.
         val s3 = ClaudeChatStore({ api }, CoroutineScope(Dispatchers.Unconfined), "suite", "a_demo")
         s3.load().join()

@@ -126,7 +126,11 @@ data class BalanceHistoryItem(
     val note: String? = null,
 ) {
     val estimated get() = cost == "estimated"
-    val shownName get() = name.ifBlank { vendor?.let { VendorText.name(it) } ?: "Unassigned" }
+    /** Unassigned-credit rows: the server sends vendor "unassigned" (later perhaps null); both mean no vendor. */
+    val vendorId: String? get() = vendor?.takeIf { it.isNotBlank() && it != "unassigned" }
+    val shownName get() = vendorId?.let { v -> name.takeIf { it.isNotBlank() && !it.equals("unassigned", true) } ?: VendorText.name(v) } ?: UNASSIGNED_LABEL
+
+    companion object { const val UNASSIGNED_LABEL = "Studio · Unassigned credit" }
 }
 
 @Serializable
@@ -248,6 +252,10 @@ object MemberChat {
         "over_vendor_day_limit" -> message?.trim()?.ifEmpty { null } ?: DAY_LIMIT
         else -> message?.trim()?.ifEmpty { null } ?: "Claude couldn't finish"
     }
+
+    /** Refusals another try meets the same way: no "Try again" for them. */
+    val REFUSALS = setOf("insufficient_tokens", "members_claude_off", "over_vendor_day_limit")
+    fun isRefusal(code: String?) = code in REFUSALS
 
     /** These lines are shown as they are. */
     fun isPlain(s: String) = s == OFF_LINE || s == DAY_LIMIT || s.startsWith("Not enough ") || s.endsWith("ask the studio owner")
