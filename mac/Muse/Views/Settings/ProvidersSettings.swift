@@ -283,9 +283,11 @@ struct AddedModelControls: View {
                 RButton("Rename", kind: .quiet, small: true) { newName = c.displayName; renaming = true }
                 RButton("Remove model", kind: .danger, small: true) { removing = true }
             }
-            if !c.uses.isEmpty { UseForList(uses: c.uses, busy: false) { use, on in store.setModelUse(c, use: use, on: on) } }
+            // In view in an 800 pt window, above the list of modes (review run 48067828199).
             LinkText("In Your models") { store.showInYourModels(c) }
                 .help("Back to Providers with \(c.shownName) selected")
+                .padding(.top, -Space.s2)
+            if !c.uses.isEmpty { UseForList(uses: c.uses, busy: false) { use, on in store.setModelUse(c, use: use, on: on) } }
         }
         .alert("Rename model", isPresented: $renaming) {
             TextField("Name", text: $newName)
@@ -425,7 +427,7 @@ struct CatalogInspector: View {
                 if let d = m.description, !d.isEmpty {
                     Text(d).scaled(t.scale.body, t.roles.ink2).lineLimit(3).fixedSize(horizontal: false, vertical: true).help(d)
                 }
-                if !m.ready {
+                if !m.ready && added == nil { // once added, its own controls say why it's off
                     Text("Needs a setting MUSE can't fill in yet (\(m.missing.joined(separator: ", "))). It's added switched off.")
                         .scaled(t.scale.caption, t.roles.caution).fixedSize(horizontal: false, vertical: true)
                 }
