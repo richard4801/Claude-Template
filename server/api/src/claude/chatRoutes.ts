@@ -25,7 +25,8 @@ import { permissionsOf } from './permissions.js';
 import { UI_ERROR_CODES, uiOf } from './uiControl.js';
 import { resultsOf } from './results.js';
 import { claudeActions } from './schema.js';
-import { checkEffort, checkModel, CLAUDE_MODELS, effectiveModel, personDefault, personEffort, setPersonDefault, setPersonEffort } from './models.js';
+import { checkEffort, checkModel, CLAUDE_MODELS, claudeTurnHoldUsd, claudeTurnUsd, effectiveModel, personDefault, personEffort, setPersonDefault, setPersonEffort, type TurnUsage } from './models.js';
+import { whoOf } from '../money/money.js';
 
 type Row = typeof claudeThreads.$inferSelect;
 type P = { Params: { id: string } };
@@ -209,12 +210,19 @@ export async function registerChatRoutes(app: FastifyInstance, ctx: Ctx, claude:
   app.post<P>('/v1/claude/results/:id/claim', async req => resultsOf(ctx).claim(req.user, req.params.id));
 
   /**
-   * A turn in the app on the STUDIO's Claude key (SSE; the opt-in API fallback, billed to the studio's Anthropic account).
-   * Owner only: everyone else runs Claude on their own Claude plan on their own computer (owner, 2026-11-11).
+   * A turn in the app on the STUDIO's Claude key (SSE; billed to the studio's Anthropic account).
+   * The owner: the opt-in API fallback (Settings → Connections), recorded as Anthropic spend.
+   * A member (owner 2026-12-08): only while the owner allows "Members can use Claude in the app", on the owner's members
+   * model, paid from the member's Claude (Anthropic) credit: the turn holds an estimate first (no credit: a plain refusal
+   * before Anthropic is called), stops between steps when the credit runs out, and settles to the usage's actual cost
+   * (input, output, cache reads and writes × the model's list prices). The key never leaves the server.
    */
-  app.post<P>('/v1/claude/chats/:id/turn', { config: { owner: true } }, async (req, reply) => {
+  app.post<P>('/v1/claude/chats/:id/turn', async (req, reply) => {
     const t = await ownChat(ctx, req.user, req.params.id);
-    if (!(await claude.fallbackAllowed(req.user))) throw new ApiError(409, 'fallback_off', 'Claude in the app is off · turn it on in Settings → Connections');
+    const member = req.user.role !== 'owner';
+    const mc = member ? await claude.membersClaude(req.user.studioId) : null;
+    if (member && !mc!.allowed) throw new ApiError(409, 'members_claude_off', 'Claude in the app is off for members · ask the studio owner to turn it on');
+    if (!member && !(await claude.fallbackAllowed(req.user))) throw new ApiError(409, 'fallback_off', 'Claude in the app is off · turn it on in Settings → Connections');
     const body = parse(z.object({ text: z.string().max(8000).optional(), attachments: z.unknown().optional(), page: PageSchema.optional() }).strict(), req.body ?? {});
     const message = body.text ?? '';
     const hasImages = Array.isArray(body.attachments) && body.attachments.length > 0;
@@ -226,9 +234,15 @@ export async function registerChatRoutes(app: FastifyInstance, ctx: Ctx, claude:
     if (camera && hasImages) throw new ApiError(400, 'bad_request', 'attachments: the camera chat on the API takes text only');
     // The page first, so the turn sees where the person is. An old per-place chat becomes a chat that follows them.
     if (body.page) await ctx.db.update(claudeThreads).set({ page: body.page }).where(eq(claudeThreads.id, t.id));
+    if (camera && member) throw new ApiError(403, 'owner_only', 'The camera director is the studio owner\'s');
     if (camera) await director.precheck(req.user, camId!, message);
     else await assistantOf(ctx).precheck(req.user, 'chat', t.id, message, hasImages);
     const attachments = camera ? [] : await storeAttachments(ctx, req.user, t.id, body.attachments);
+    // A member's turn: hold first, from their Claude credit only (plain JSON refusal before anything streams).
+    const turnId = uid('ct'), who = whoOf(req.user);
+    const holdTokens = member ? await ctx.money.hold(who, turnId, claudeTurnHoldUsd(mc!.model), { perJob: false, note: 'Claude in the app · hold', vendor: 'anthropic', strict: true }) : 0;
+    const usage: TurnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    const budgetUsd = member ? ctx.money.toUsd(holdTokens) + ctx.money.toUsd(Math.max(0, (await ctx.money.credit(req.user.id, req.user.studioId, 'anthropic')).tokens)) : undefined;
     reply.hijack();
     const res = reply.raw;
     req.raw.socket?.setNoDelay?.(true);
@@ -267,9 +281,15 @@ export async function registerChatRoutes(app: FastifyInstance, ctx: Ctx, claude:
     try {
       const mine = await claude.mirrorFallback(req.user, t.id, 'user', message, attachments);
       if (camera) await director.run(req.user, camId!, message, send);
-      else text = await assistantOf(ctx).run(req.user, t.id, 'chat', t.id, message, send, { attachments, skipMessageId: mine?.id as string | undefined }) || text;
+      else text = await assistantOf(ctx).run(req.user, t.id, 'chat', t.id, message, send, { attachments, skipMessageId: mine?.id as string | undefined,
+        usage, ...(member ? { model: mc!.model, budgetUsd } : {}) }) || text;
       await claude.mirrorFallback(req.user, t.id, 'assistant', text);
     } finally {
+      // What the turn really cost (metered from the usage): a member's hold settles to it; the owner's is recorded.
+      const model = member ? mc!.model : await effectiveModel(ctx, req.user, t.model);
+      const usd = claudeTurnUsd(model, usage);
+      if (member) await ctx.money.settle(req.user.studioId, req.user.id, turnId, holdTokens, usd, 'Claude in the app', { vendor: 'anthropic', estimated: false }).catch(e => ctx.log.error({ err: (e as Error).message }, 'claude turn settle failed'));
+      else if (!camera) await ctx.money.ownerSpend(who, usd, 'Claude in the app', turnId, { vendor: 'anthropic', estimated: false }).catch(() => undefined);
       await uiQueue;
       if (open) res.end();
     }

@@ -42,6 +42,71 @@ _Added 2026-11-04._ This is the contract between the apps and the backend. `serv
 
 **Every message in `error` and `Job.error`/`Job.phase` is member-safe** (no GPU, warm-up, steps, start-up or provider names), see "App clean-up" below.
 
+## Per-vendor money and members' Claude (2026-12-08, owner)
+
+Every run is paid from one of the owner's vendor accounts (Replicate, fal, Higgsfield, WaveSpeed, Muapi, RunPod,
+Anthropic, AssemblyAI, Gemini). A member pays the owner outside the app; the owner then assigns that member credit **per
+vendor** ("$10 on WaveSpeed"). Server: `src/money/money.ts`, `src/money/vendors.ts`, `src/money/balances.ts`; migration
+`0044_vendor_credit` (additive).
+
+- **Vendor ids**: `replicate`, `fal`, `higgsfield`, `wavespeed`, `muapi`, `runpod`, `anthropic`, `assemblyai`, `gemini`.
+- **Unassigned credit**: a member's existing tokens (the old wallet) stay theirs as *unassigned* credit; nothing moved. A
+  member's run holds from their credit on that run's vendor first, then from unassigned, so the friend's account keeps
+  working until the owner assigns credit. The owner can move unassigned credit onto a vendor (`/v1/wallets/assign`).
+  Members' Claude is strict: it needs Anthropic credit itself.
+- **Refusal** (before anything starts): 402 `insufficient_tokens` (with `vendor`), "Not enough WaveSpeed credit · ask the studio
+  owner to add more". Per-vendor daily cap: 402 `over_vendor_day_limit`.
+- **Spend rows** carry `vendor` and `estimated` (true: MUSE's quote; false: metered from the vendor's billed seconds,
+  tokens, compute seconds or our pods' GPU time).
+
+### Endpoints
+
+| Method | Path | Who | Body / query | Answer |
+|---|---|---|---|---|
+| GET | `/v1/balances` | both | owner: `?fresh=1` skips the 60 s cache | member or owner view (below) |
+| GET | `/v1/balances/history` | both | `vendor` (id or `unassigned`), `limit`; owner: `userId` | `{items: [{id, at, kind, vendor, name, usd, cost: 'actual'\|'estimated', jobId, note}]}` |
+| POST | `/v1/wallets/transfer` | owner | `{toUserId, tokens, note?, vendor?}` (no vendor = unassigned) | as before |
+| POST | `/v1/wallets/reclaim` | owner | `{fromUserId, tokens, note?, vendor?}` | as before |
+| POST | `/v1/wallets/assign` | owner | `{userId, vendor, tokens}` (> 0 onto the vendor, < 0 back to unassigned) | `{member}` |
+| PATCH | `/v1/members/:id/vendors/:vendor` | owner | `{capPerDay: number \| null}` (USD per day on that vendor) | the Member |
+
+**Member view** (`GET /v1/balances`): `{role: 'member', total: {usd, label}, vendors: [{vendor, name, loadedUsd, spentUsd,
+heldUsd, leftUsd, leftTokens, capPerDayUsd, todayUsd}], unassigned: {leftUsd, leftTokens, heldUsd, spentUsd}, tokenUsd}`.
+The sidebar shows `total.label` ("$12.40 left"). Never other members' numbers or the owner's vendor balances.
+
+**Owner view**: `{role: 'owner', total: {usd, complete, missing: [names], label}, vendors: [{vendor, name, balanceUsd |
+null, source: 'vendor'|'simulated'|'unavailable', reason?, checkedAt, allocatedUsd, unallocatedUsd | null, spentMonthUsd,
+estimatedMonthUsd}], membersUnassignedUsd, studio: {toppedUpUsd, spentUsd, balanceUsd, ...}, tokenUsd}`.
+Sidebar total: the sum of the live balances that could be read; when some can't (`complete: false`) the label says so
+("$20.75 + 2 not readable") and Settings → Balances lists those with their reason.
+
+**Allocation limits**: credit sent to a member never exceeds what the studio balance leaves (recorded top-ups, as
+before). On a vendor whose live balance can be read, members' credit there also can't exceed that balance (402
+`over_vendor_balance`, with the room left).
+
+**Live balances** (read 2026-12-08 from the vendors' docs): WaveSpeed `GET /api/v3/balance` (`data.balance`), fal
+`GET /v1/account/billing?expand=credits` (`credits.current_balance`; the key needs `billing:usage:read`), Muapi
+`GET /api/v1/account/balance` (`balance`), RunPod (the existing client). No balance API: Replicate, Higgsfield, Anthropic
+("Balance not available from Anthropic"; MUSE's tracked spend is shown), AssemblyAI and Gemini (not read).
+
+**Field changes**: Member (`GET /v1/members`, `member` events) gains `unassignedTokens` and `vendors: [{vendor, name,
+tokens, usd, heldTokens, capPerDayUsd}]`; its `tokens`/`usd` now include vendor credit. `GET /v1/wallet` for a member:
+`tokens` = everything spendable (vendor credit + unassigned), plus `unassignedTokens`; `heldTokens` includes vendor holds.
+
+### Members' Claude in the app (on the studio's key)
+
+- Owner switch: `PATCH /v1/claude/settings {membersEnabled: bool, membersModel: '<id>' | null}` (null = the Sonnet tier,
+  `claude-sonnet-5-5`). `GET /v1/claude/status` → `membersInApp: {enabled, available, model}` (+ `creditUsd` for a member).
+- `POST /v1/claude/chats/:id/turn` now also takes members: 409 `members_claude_off` while the switch is off; 402
+  `insufficient_tokens` (vendor `anthropic`) without Anthropic credit (unassigned credit doesn't count); 402 `over_vendor_day_limit` over
+  the member's daily Claude cap. The turn runs on the members model (the chat's own pick doesn't change it), with only
+  member tools (privacy as in "Member privacy" below), stops between steps when the credit runs out ("I stopped: your
+  Claude credit ran out"), and settles to the usage's actual cost: input, output, cache reads and 5-minute cache writes ×
+  the model's list prices (`src/claude/models.ts`). The camera director stays the owner's.
+- Prompt caching: the system prompt carries `cache_control` and every request auto-caches the conversation
+  (`cache_control` at the top level); usage's `cache_read_input_tokens` and `cache_creation_input_tokens` are priced as
+  reads and writes. The owner's own in-app turns are now recorded as Anthropic spend too.
+
 ## Member privacy and handing over models (2026-11-28, owner)
 
 A member sees **only their own work** (rows they made: takes, photos, jobs, posts, clips, uploads, collections, studio

@@ -189,6 +189,19 @@ export class ByoService {
     this.dropCache(p.id);
     await this.ensure(u.studioId, true);
   }
+  /**
+   * Per-vendor money (2026-12-08): each connected account's kind and key, for reading its live balance (money/balances.ts).
+   * Server-side only: never returned, logged or stored in plain text. Accounts whose key can't be read are left out.
+   */
+  async accountKeys(studioId: string): Promise<{ kind: ProviderKind; key: string; providerId: string }[]> {
+    const rows = await this.ctx.db.select().from(byoProviders).where(eq(byoProviders.studioId, studioId));
+    const out: { kind: ProviderKind; key: string; providerId: string }[] = [];
+    for (const r of rows) {
+      const k = await this.keyOf(r.id).catch(() => null);
+      if (k) out.push({ kind: r.kind as ProviderKind, key: k.key, providerId: r.id });
+    }
+    return out;
+  }
   /** The provider's key, decrypted for one call. Never returned, logged or stored in plain text. */
   private async keyOf(providerId: string): Promise<{ key: string; p: ProviderRow }> {
     const [p] = await this.ctx.db.select().from(byoProviders).where(eq(byoProviders.id, providerId));

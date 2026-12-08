@@ -309,6 +309,13 @@
       "when": 1795865861552,
       "tag": "0043_model_members",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796755068464,
+      "tag": "0044_vendor_credit",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,7 @@
 // Recreate this edit · references (workstream 1; plans/api.md "Recreate this edit"): a studio's reference videos,
 // analysed into recipes one at a time on the server's CPU. Private: each member sees their own, the owner sees all; the
 // contact sheet is served only through the authenticated route. Deleted after 30 days unless kept.
+import { imageVendor } from '../money/vendors.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -719,7 +720,7 @@ export class RecreateReferences {
     if (bg.source === 'location') return bg.location.image;
     if (bg.reused) return bg.reused;
     const id = uid('rxbg'), [w, h] = plateSize(recipe.source.aspect);
-    const hold = await this.ctx.money.hold(whoOf(u), id, bg.usd, { perJob: false, note: 'Background for your own setting · hold' });
+    const hold = await this.ctx.money.hold(whoOf(u), id, bg.usd, { perJob: false, note: 'Background for your own setting · hold', vendor: await imageVendor(this.ctx, u.studioId, bg.model ? { shot: bg.model } : null) });
     let settled = false;
     try {
       const out = await this.ctx.images.generate({ studioId: u.studioId, userId: u.id, purpose: 'recreate_background', refId: r.id,
@@ -727,7 +728,7 @@ export class RecreateReferences {
       const image = out.images[0];
       if (!image) throw new Error('no image');
       const actual = Math.max(EDITOR_LIMITS.minChargeUsd, Math.round(out.costUsd * (bg.model?.startsWith('c_') ? 1 : this.ctx.config.EDITOR_MARKUP) * 10000) / 10000);
-      await this.ctx.money.settle(u.studioId, u.id, id, hold, actual, 'Background for your own setting');
+      await this.ctx.money.settle(u.studioId, u.id, id, hold, actual, 'Background for your own setting', { estimated: true });
       settled = true;
       const fresh = await this.row(u, r.id);
       await this.saveFill(fresh, { ...(fresh.fill ?? {}), plates: { ...(fresh.fill?.plates ?? {}), [slot.id]: { setting: bg.setting, image, at: Date.now() } } });

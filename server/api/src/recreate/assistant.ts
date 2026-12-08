@@ -29,7 +29,7 @@ import { memoryFacts } from '../claude/memory.js';
 import { SYSTEM_PROMPT as DIRECTOR_PROMPT } from '../camera/director.js';
 /** The director's working rules (one Claude's Camera section; the director's own opening line is left out). */
 const CAMERA_GUIDE = DIRECTOR_PROMPT.slice(DIRECTOR_PROMPT.indexOf('A camera session is one shot.'));
-import { effectiveModel, modelById, personEffort, resolveEffort } from '../claude/models.js';
+import { claudeTurnUsd, effectiveModel, modelById, personEffort, resolveEffort, type TurnUsage } from '../claude/models.js';
 import { claudeThreads } from '../camera/schema.js';
 
 /** workstream 1: at most this many attached images are replayed from earlier messages (newest first). */
@@ -126,11 +126,14 @@ export class EditAssistant {
 
   /** One turn: runs until Claude ends it (or the step cap). Never throws; errors become an `error` event. Returns the final text. */
   async run(u: AuthUser, threadId: string, kind: AssistantContext, contextId: string, message: string, emit: (e: ChatEvent) => void,
-    o: { attachments?: Attachment[]; skipMessageId?: string } = {}): Promise<string> {
+    o: { attachments?: Attachment[]; skipMessageId?: string;
+      /** Run on this model whatever the chat picked (members' turns on the studio's key: the owner's members model). */ model?: string;
+      /** Filled with the turn's API usage as it runs (members' turns settle on it). */ usage?: TurnUsage;
+      /** Stop between steps once the turn has cost this much (USD at the model's list prices): a member's credit. */ budgetUsd?: number } = {}): Promise<string> {
     if (this.busy.has(contextId)) { emit({ type: 'error', code: 'chat_busy', error: 'Claude is still working on this · wait for the reply' }); return ''; }
     this.busy.add(contextId);
     let finalText = '';
-    const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    const usage: TurnUsage = o.usage ?? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
     try {
       const client = this.getClient();
       const history = await this.history(threadId, o.skipMessageId ? undefined : message, o.skipMessageId);
@@ -165,7 +168,7 @@ export class EditAssistant {
       const c = this.ctx.config;
       // Step 6b: a chat runs on its own model, else the person's default, else the studio's.
       const [thr] = await this.ctx.db.select({ model: claudeThreads.model, effort: claudeThreads.effort }).from(claudeThreads).where(eq(claudeThreads.id, threadId));
-      const model = await effectiveModel(this.ctx, u, thr?.model);
+      const model = o.model ?? await effectiveModel(this.ctx, u, thr?.model);
       // Effort: the chat's own, else the person's last choice, else the model's own default (an unknown model: the
       // studio's DIRECTOR_EFFORT). This turn bills the studio's key (owner only, opt-in): higher levels think longer
       // and use more output tokens.
@@ -175,6 +178,11 @@ export class EditAssistant {
       let stopReason = 'end_turn';
       for (let step = 0; ; step++) {
         if (step >= c.DIRECTOR_MAX_STEPS) { stopReason = 'max_steps'; finalText += '\n\n(I stopped after many steps · tell me to continue.)'; break; }
+        if (o.budgetUsd != null && step > 0 && claudeTurnUsd(model, usage) >= o.budgetUsd) {
+          stopReason = 'out_of_credit';
+          const note = '\n\n(I stopped: your Claude credit ran out · ask the studio owner to add more.)';
+          finalText += note; emit({ type: 'text', delta: note }); break;
+        }
         const stream = client.beta.messages.stream({
           model, max_tokens: c.DIRECTOR_MAX_TOKENS,
           system: [{ type: 'text', text: kind === 'chat' ? onePrompt() : kind === 'recreate' ? RECREATE_PROMPT : kind === 'suite' ? SUITE_PROMPT : EDIT_PROMPT, cache_control: { type: 'ephemeral' } }],

@@ -7,6 +7,8 @@ import { z } from 'zod';
 import type { AuthUser, Ctx } from '../ctx.js';
 import { ApiError, badRequest, notFound } from '../errors.js';
 import { compact, uid } from '../lib/util.js';
+import { users } from '../db/schema.js';
+import { CLAUDE_MODELS, MEMBERS_DEFAULT_MODEL, modelById } from '../claude/models.js';
 import { claudeMessages, claudeSettings, claudeThreads, claudeTurns, type CameraAssetKind } from './schema.js';
 import type { CameraService } from './service.js';
 import { parse } from './validate.js';
@@ -55,7 +57,7 @@ export class ClaudeService {
 
   private async settings(studioId: string) {
     const [s] = await this.db.select().from(claudeSettings).where(eq(claudeSettings.studioId, studioId));
-    return { apiFallback: !!s?.apiFallback };
+    return { apiFallback: !!s?.apiFallback, membersEnabled: !!s?.membersEnabled, membersModel: modelById(s?.membersModel)?.id ?? MEMBERS_DEFAULT_MODEL };
   }
 
   async status(u: AuthUser) {
@@ -64,14 +66,34 @@ export class ClaudeService {
     return {
       mac: compact({ online: mac.online, claudeCode: compact(mac.claudeCode), answeringTurn: running?.id }),
       apiFallback: { available: !!this.ctx.config.ANTHROPIC_API_KEY, enabled: (await this.settings(u.studioId)).apiFallback },
+      // Members' Claude in the app on the studio's key (2026-12-08): on when the owner allows it; each turn is paid from the
+      // member's Claude (Anthropic) credit. `creditUsd`: the member's own Claude credit left (members only).
+      membersInApp: await (async () => {
+        const st = await this.settings(u.studioId);
+        const base = { enabled: st.membersEnabled, available: !!this.ctx.config.ANTHROPIC_API_KEY, model: st.membersModel };
+        if (u.role === 'owner') return base;
+        const c = await this.ctx.money.credit(u.id, u.studioId, 'anthropic');
+        return { ...base, creditUsd: this.ctx.money.toUsd(Math.max(0, c.tokens)) };
+      })(),
       connectorUrl: `${this.ctx.publicBase()}/mcp`, openInClaudeUrl: OPEN_IN_CLAUDE_URL,
     };
   }
 
   async setSettings(u: AuthUser, body: unknown) {
-    const b = parse(z.object({ apiFallback: z.boolean() }).strict(), body);
-    await this.db.insert(claudeSettings).values({ studioId: u.studioId, apiFallback: b.apiFallback, updatedAt: Date.now() })
-      .onConflictDoUpdate({ target: claudeSettings.studioId, set: { apiFallback: b.apiFallback, updatedAt: Date.now() } });
+    // `membersEnabled`: members can use Claude in the app on the studio's key, from their Claude credit (owner 2026-12-08).
+    // `membersModel`: the model their turns run on (claude/models.ts; null = the Sonnet tier).
+    const b = parse(z.object({ apiFallback: z.boolean().optional(), membersEnabled: z.boolean().optional(),
+      membersModel: z.string().max(80).nullable().optional() }).strict(), body);
+    if (b.membersModel != null && !modelById(b.membersModel)) throw badRequest(`membersModel: one of ${CLAUDE_MODELS.map(m => m.id).join(', ')}, or null`);
+    const set = { ...(b.apiFallback !== undefined ? { apiFallback: b.apiFallback } : {}), ...(b.membersEnabled !== undefined ? { membersEnabled: b.membersEnabled } : {}),
+      ...(b.membersModel !== undefined ? { membersModel: b.membersModel } : {}), updatedAt: Date.now() };
+    await this.db.insert(claudeSettings).values({ studioId: u.studioId, apiFallback: false, ...set })
+      .onConflictDoUpdate({ target: claudeSettings.studioId, set });
+    // Members' apps hear it too (their in-app chat turns on or off).
+    if (b.membersEnabled !== undefined || b.membersModel !== undefined) {
+      const ms = await this.db.select({ id: users.id, studioId: users.studioId, role: users.role, email: users.email }).from(users).where(eq(users.studioId, u.studioId));
+      for (const m of ms) if (m.role === 'member') void this.status({ ...u, id: m.id, role: 'member', email: m.email }).then(st => this.ctx.hub.emitTo(m.id, { type: 'claude', op: 'status', status: st })).catch(() => {});
+    }
     return this.emitStatus(u);
   }
 
@@ -375,6 +397,11 @@ export class ClaudeService {
     return null;
   }
   async fallbackAllowed(u: AuthUser) { return (await this.settings(u.studioId)).apiFallback && !!this.ctx.config.ANTHROPIC_API_KEY; }
+  /** Members' in-app Claude: allowed by the owner (and the server has a key); the model their turns run on. */
+  async membersClaude(studioId: string) {
+    const s = await this.settings(studioId);
+    return { allowed: s.membersEnabled && !!this.ctx.config.ANTHROPIC_API_KEY, model: s.membersModel };
+  }
 }
 
 export type { CameraAssetKind };

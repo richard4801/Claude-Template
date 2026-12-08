@@ -3,6 +3,12 @@
 // away goes on a studio overhead row, so the studio balance stays true to real spending).
 import type { Ctx } from '../ctx.js';
 import type { Who } from '../money/money.js';
+import { vendorOf, type Vendor } from '../money/vendors.js';
+import type { EngineSelection } from './engines.js';
+import type { StepOverrides } from './steps.js';
+
+/** Per-vendor money: the vendor the photos bill (given, else the image engine this action uses: the override, else the studio's). */
+export type BillVendor = { vendor?: Vendor | null; override?: Partial<EngineSelection> | null; models?: StepOverrides | null };
 
 export class PhotoBill {
   /** Exact cost of the photos that were kept. */
@@ -13,12 +19,19 @@ export class PhotoBill {
   /** The hold this action took (a photo job saves it, so a restart can give it back). */
   get held() { return { refId: this.refId, holdTokens: this.holdTokens, estimate: this.estimate }; }
   private done = false;
-  constructor(private ctx: Ctx, private who: Who, readonly refId: string, readonly estimate: number, readonly note: string) {}
+  /** The vendor account these photos bill (decided at start). */
+  vendor: Vendor | null = null;
+  constructor(private ctx: Ctx, private who: Who, readonly refId: string, readonly estimate: number, readonly note: string, private bv: BillVendor = {}) {}
 
-  /** Holds the estimate (caps and wallet checked first). */
+  /** Holds the estimate (caps and wallet checked first; a member's credit on the image engine's vendor first). */
   async start() {
-    if (this.estimate > 0) this.holdTokens = await this.ctx.money.hold(this.who, this.refId, this.estimate, { perJob: false, note: `${this.note} · hold` });
+    this.vendor = this.bv.vendor !== undefined ? this.bv.vendor : await this.engineVendor();
+    if (this.estimate > 0) this.holdTokens = await this.ctx.money.hold(this.who, this.refId, this.estimate, { perJob: false, note: `${this.note} · hold`, vendor: this.vendor });
     return this;
+  }
+  private async engineVendor() {
+    const sel = await this.ctx.images.selection(this.who.studioId, this.bv.override ?? null, this.bv.models ?? null).catch(() => null);
+    return vendorOf(this.ctx, sel?.provider, sel?.model);
   }
   add(usd: number) { this.spent += Math.max(0, usd); }
   waste(usd: number) { this.wasted += Math.max(0, usd); }
@@ -29,7 +42,8 @@ export class PhotoBill {
   async finish() {
     if (this.done) return;
     this.done = true;
-    if (this.holdTokens || this.spent > 0) await this.ctx.money.settle(this.who.studioId, this.who.id, this.refId, this.holdTokens, this.spent, this.note);
+    // The sum of the engine's per-photo prices (MUSE's price list for it): marked estimated.
+    if (this.holdTokens || this.spent > 0) await this.ctx.money.settle(this.who.studioId, this.who.id, this.refId, this.holdTokens, this.spent, this.note, { vendor: this.vendor, estimated: true });
     if (this.wasted > 1e-9) await this.ctx.money.overhead(this.who.studioId, this.wasted, `Photos that didn't finish · ${this.note}`);
   }
 

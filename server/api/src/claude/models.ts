@@ -16,15 +16,37 @@ export const EFFORT_NAMES: Record<Effort, string> = { low: 'Low', medium: 'Mediu
  * `efforts`: the levels the model takes, low to high (empty = the model takes no effort setting, and the app hides the
  * picker). `defaultEffort`: the model's own default (what it runs at when no level is sent).
  */
-export type ClaudeModel = { id: string; name: string; speed: string; cost: string; good: string; efforts: Effort[]; defaultEffort?: Effort };
+export type ClaudeModel = { id: string; name: string; speed: string; cost: string; good: string; efforts: Effort[]; defaultEffort?: Effort;
+  /** API list prices, USD per million tokens (the one price table: members' in-app turns settle on it). Cache writes: 5-minute TTL. */
+  price: { inPerM: number; outPerM: number; cacheReadPerM: number; cacheWritePerM: number } };
 
-/** Newest first in each family; prices relative to Opus (API list prices per million tokens: Fable $8/$40, Opus $4/$20, Sonnet $2/$10, Haiku $0.10/$0.50). */
+/**
+ * Newest first in each family. Prices: Anthropic's API list prices per million tokens (claude-api reference, read
+ * 2026-12-08): cache reads Fable 5.2 / Opus 5.5 $0.20, Sonnet 5.5 $0.10, Haiku 5.5 ~0.1× input; 5-minute cache writes
+ * 1.25× input. Haiku 5.5's are for prompts up to 100K tokens ($0.50 / $2.50 beyond).
+ */
 export const CLAUDE_MODELS: ClaudeModel[] = [
-  { id: 'claude-fable-5-2', name: 'Claude Fable 5.2', speed: 'Slowest', cost: 'Highest cost (about 2× Opus)', good: 'The hardest planning and long, many-step jobs', efforts: [...EFFORTS], defaultEffort: 'high' },
-  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', speed: 'Steady', cost: 'Standard cost', good: 'Most work: shots, edits, long chats', efforts: [...EFFORTS], defaultEffort: 'medium' },
-  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', speed: 'Fast', cost: 'About half of Opus', good: 'Everyday questions and quick changes', efforts: [...EFFORTS], defaultEffort: 'high' },
-  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', speed: 'Fastest', cost: 'Lowest cost (a small fraction of Opus)', good: 'Simple lookups and short answers', efforts: [...EFFORTS], defaultEffort: 'medium' },
+  { id: 'claude-fable-5-2', name: 'Claude Fable 5.2', speed: 'Slowest', cost: 'Highest cost (about 2× Opus)', good: 'The hardest planning and long, many-step jobs', efforts: [...EFFORTS], defaultEffort: 'high',
+    price: { inPerM: 8, outPerM: 40, cacheReadPerM: 0.2, cacheWritePerM: 10 } },
+  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', speed: 'Steady', cost: 'Standard cost', good: 'Most work: shots, edits, long chats', efforts: [...EFFORTS], defaultEffort: 'medium',
+    price: { inPerM: 4, outPerM: 20, cacheReadPerM: 0.2, cacheWritePerM: 5 } },
+  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', speed: 'Fast', cost: 'About half of Opus', good: 'Everyday questions and quick changes', efforts: [...EFFORTS], defaultEffort: 'high',
+    price: { inPerM: 2, outPerM: 10, cacheReadPerM: 0.1, cacheWritePerM: 2.5 } },
+  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', speed: 'Fastest', cost: 'Lowest cost (a small fraction of Opus)', good: 'Simple lookups and short answers', efforts: [...EFFORTS], defaultEffort: 'medium',
+    price: { inPerM: 0.1, outPerM: 0.5, cacheReadPerM: 0.01, cacheWritePerM: 0.125 } },
 ];
+
+/** The Sonnet tier: what members' in-app Claude runs on unless the owner picks another (Settings → Connections). */
+export const MEMBERS_DEFAULT_MODEL = CLAUDE_MODELS.find(m => m.id.startsWith('claude-sonnet'))!.id;
+export type TurnUsage = { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
+/** What a turn cost on the studio's key, from the API's usage fields × the model's list prices (USD, 6 decimals). */
+export function claudeTurnUsd(model: string, u: TurnUsage) {
+  const p = (modelById(model) ?? modelById(MEMBERS_DEFAULT_MODEL)!).price;
+  const usd = (u.inputTokens * p.inPerM + u.outputTokens * p.outPerM + u.cacheReadTokens * p.cacheReadPerM + u.cacheWriteTokens * p.cacheWritePerM) / 1e6;
+  return Math.round(usd * 1e6) / 1e6;
+}
+/** A member turn's hold before it runs: a large turn (60K tokens in, 4K out, nothing cached) on the model. */
+export const claudeTurnHoldUsd = (model: string) => Math.max(0.01, claudeTurnUsd(model, { inputTokens: 60_000, outputTokens: 4_000, cacheReadTokens: 0, cacheWriteTokens: 0 }));
 export const modelById = (id: string | null | undefined) => (id ? CLAUDE_MODELS.find(m => m.id === id) : undefined);
 
 /** A known model id, or null to clear (a chat then uses the person's default). */

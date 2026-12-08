@@ -15,6 +15,7 @@ import { ApiError, badRequest, notFound, ownerOrCreator } from '../errors.js';
 import { gpuOffError } from '../gpu/controller.js';
 import { compact, dayStart, monthStart, uid } from '../lib/util.js';
 import { whoOf } from '../money/money.js';
+import { VENDORS } from '../money/vendors.js';
 import * as P from '../pricing.js';
 import { fill, type PromptTexts } from '../prompt/library.js';
 import { cameraValues, characterSheetShot, collageLine, outfitEditPrompt, outfitKeepAngle, outfitKeepFront, outfitKeepParts, outfitSet, outfitFacePrompt, OUTFIT_FACES, photoshoot, sheetAngle, sheetRetake, FIGURE_DEFAULT, shootChoices, loraToken, OUTFIT_ANGLES } from '../prompt/engine.js';
@@ -302,7 +303,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
     const cost = missing.length ? missing.length * fillPlan.perShot : 0;
     // Estimate only: the price and the images each angle would send (nothing held or made).
     if ((req.body as { dryRun?: unknown } | null)?.dryRun === true) return { dryRun: true, angles: missing.map(s => s.key), cost, perShot: fillPlan.perShot, sentImages: fillPlan.sentImages };
-    const bill = await new PhotoBill(ctx, whoOf(req.user), `sheet_${uid('f')}`, cost, `Character sheet · ${missing.length} angle${missing.length === 1 ? '' : 's'}`).start();
+    const bill = await new PhotoBill(ctx, whoOf(req.user), `sheet_${uid('f')}`, cost, `Character sheet · ${missing.length} angle${missing.length === 1 ? '' : 's'}`, { models: stepModels }).start();
     const slots = m.slots.map(s => (missing.includes(s) ? { ...s, busy: true } : s));
     const [u] = await db.update(models).set({ slots }).where(eq(models.id, m.id)).returning();
     emitModel(u!);
@@ -365,7 +366,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
     const word = plan.sheet ? 'Panel' : 'Image';
     const bodies = !bodyIdx.length ? '' : bodyIdx.length === 1 ? `${word} ${bodyIdx[0]}`
       : bodyIdx.every((n, i) => i === 0 || n === bodyIdx[i - 1]! + 1) ? `${word}s ${bodyIdx[0]}–${bodyIdx[bodyIdx.length - 1]}` : `${word}s ${bodyIdx.join(', ')}`;
-    const bill = await new PhotoBill(ctx, whoOf(req.user), `sheet_${uid('r')}`, cost, `Character sheet · retake ${angle.label}`).start();
+    const bill = await new PhotoBill(ctx, whoOf(req.user), `sheet_${uid('r')}`, cost, `Character sheet · retake ${angle.label}`, { models: stepModels }).start();
     const [u] = await db.update(models).set({ slots: m.slots.map(s => (s.key === key ? { ...s, busy: true } : s)) }).where(eq(models.id, m.id)).returning();
     emitModel(u!);
     const user = req.user, old = cur.image;
@@ -546,7 +547,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
     const sentImages = keepSent ?? outfitPlan?.sentImages ?? null;
     // Estimate only: the price and the images the outfit's front would send (nothing held or made).
     if ((req.body as { dryRun?: unknown } | null)?.dryRun === true) return { dryRun: true, cost, sentImages, images: (mode === 'own' ? 0 : 4) + faceJob.which.length, bodyCost, faces: faceJob.which.length, faceCost: faceJob.cost };
-    const bill = await new PhotoBill(ctx, whoOf(req.user), id, cost, 'Outfit set').start();
+    const bill = await new PhotoBill(ctx, whoOf(req.user), id, cost, 'Outfit set', { override: b.imageEngine, models: stepModels }).start();
     const identity = await identityOf(m, outfitPlan ? sentOf(outfitIds, outfitPlan) : personCount(outfitIds));
     const spec = { name: b.name || 'New outfit', description: b.description, source: mode === 'describe' ? 'described' as const : mode === 'photo' ? 'product-photo' as const : 'reference-set' as const };
     const texts = await ctx.prompts.texts(req.user.studioId);
@@ -718,7 +719,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
     // Estimate only (the apps' price and Claude's go-ahead): nothing held or made.
     if (!images) return { outfit: outfitView(o), cost: 0, images: 0 }; // nothing to make (Claude's tools read this as "nothing missing")
     if ((req.body as { dryRun?: unknown } | null)?.dryRun === true) return { dryRun: true, angles: wantAngles.length, faces: faceJob.which.length, images, cost, faceCost: faceJob.cost };
-    const bill = await new PhotoBill(ctx, whoOf(user), uid('of'), cost, what).start();
+    const bill = await new PhotoBill(ctx, whoOf(user), uid('of'), cost, what, { override: b.imageEngine, models: stepModels }).start();
     filling.add(o.id);
     /** One picture that fails stays as it was (empty): the others are kept and charged, its spend recorded on the bill. */
     const remakeFailed = (i: number) => (e: unknown) => { ctx.log.warn({ err: (e as Error).message, outfit: o.id, angle: i }, 'outfit picture failed'); return null; };
@@ -1231,7 +1232,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
     const { b, m, o, count, plan } = s;
     const free = s.kind === 'free'; // no character (owner 2026-11-11)
     const id = uid('shoot');
-    const bill = await new PhotoBill(ctx, whoOf(req.user), id, count * plan.perShot, `${billNoun} · ${count} photo${count === 1 ? '' : 's'}`).start();
+    const bill = await new PhotoBill(ctx, whoOf(req.user), id, count * plan.perShot, `${billNoun} · ${count} photo${count === 1 ? '' : 's'}`, { override: b.imageEngine, models: s.stepModels }).start();
     o2.started?.(bill.held);
     const prompt = free ? s.text : s.custom ?? s.built.text;
     const seed = b.seed ?? (free ? undefined : s.built.seed ?? undefined);
@@ -1281,7 +1282,7 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
     const t = filter ? { ...s.t, layers: { ...s.t.layers, afterEffects: { ...(s.t.layers.afterEffects ?? {}), look: filter } } } : s.t;
     const shuffleSeed = b.shuffleSeed ?? randomSeed();
     const id = uid('shoot');
-    const bill = await new PhotoBill(ctx, whoOf(u), id, count * plan.perShot, `${billNoun} · ${count} photo${count === 1 ? '' : 's'}`).start();
+    const bill = await new PhotoBill(ctx, whoOf(u), id, count * plan.perShot, `${billNoun} · ${count} photo${count === 1 ? '' : 's'}`, { override: b.imageEngine, models: s.stepModels }).start();
     hooks.started?.(bill.held);
     const now = Date.now();
     const rows: (typeof takes.$inferInsert)[] = [];
@@ -1540,15 +1541,53 @@ export async function registerRoutes(app: FastifyInstance, ctx: Ctx) {
     return ctx.money.balanceView(whoOf(req.user));
   });
   app.get('/v1/wallet', async req => ctx.money.walletView(whoOf(req.user)));
+  // Per-vendor money (2026-12-08): `vendor` sends the credit onto that vendor; without it, it is unassigned (as before).
+  const VendorParam = z.enum(VENDORS);
   app.post('/v1/wallets/transfer', { config: { owner: true } }, async req => {
-    const b = parse(z.object({ toUserId: z.string(), tokens: z.number().int().positive().max(10_000_000), note: z.string().max(200).optional() }), req.body);
-    await ctx.money.transfer(whoOf(req.user), b.toUserId, b.tokens, b.note);
+    const b = parse(z.object({ toUserId: z.string(), tokens: z.number().int().positive().max(10_000_000), note: z.string().max(200).optional(), vendor: VendorParam.optional() }), req.body);
+    await ctx.money.transfer(whoOf(req.user), b.toUserId, b.tokens, b.note, b.vendor);
     return { wallet: await ctx.money.walletView(whoOf(req.user)), member: await memberView(req.user.studioId, b.toUserId) };
   });
   app.post('/v1/wallets/reclaim', { config: { owner: true } }, async req => {
-    const b = parse(z.object({ fromUserId: z.string(), tokens: z.number().int().positive().max(10_000_000), note: z.string().max(200).optional() }), req.body);
-    await ctx.money.reclaim(whoOf(req.user), b.fromUserId, b.tokens, b.note);
+    const b = parse(z.object({ fromUserId: z.string(), tokens: z.number().int().positive().max(10_000_000), note: z.string().max(200).optional(), vendor: VendorParam.optional() }), req.body);
+    await ctx.money.reclaim(whoOf(req.user), b.fromUserId, b.tokens, b.note, b.vendor);
     return { wallet: await ctx.money.walletView(whoOf(req.user)), member: await memberView(req.user.studioId, b.fromUserId) };
+  });
+  /** Moves a member's credit between unassigned and a vendor (`tokens` > 0: onto it; < 0: back to unassigned). Owner only. */
+  app.post('/v1/wallets/assign', { config: { owner: true } }, async req => {
+    const b = parse(z.object({ userId: z.string(), vendor: VendorParam, tokens: z.number().int().refine(n => n !== 0, 'not zero').refine(n => Math.abs(n) <= 10_000_000, 'too many'),
+      note: z.string().max(200).optional() }).strict(), req.body);
+    await ctx.money.assign(whoOf(req.user), b.userId, b.vendor, b.tokens, b.note);
+    return { member: await memberView(req.user.studioId, b.userId) };
+  });
+  /** The owner's per-member daily cap on one vendor (USD; null = none). */
+  app.patch<{ Params: { id: string; vendor: string } }>('/v1/members/:id/vendors/:vendor', { config: { owner: true } }, async req => {
+    const vendor = parse(VendorParam, req.params.vendor);
+    const b = parse(z.object({ capPerDay: z.number().nonnegative().max(10_000).nullable() }).strict(), req.body);
+    await ctx.money.setVendorCap(whoOf(req.user), req.params.id, vendor, b.capPerDay);
+    const mv = await memberView(req.user.studioId, req.params.id);
+    ctx.hub.emitOwners(req.user.studioId, { type: 'member', member: mv });
+    return mv;
+  });
+  /**
+   * Balances per vendor (Settings → Balances and the sidebar total). A member: their credit per vendor (loaded, spent, on
+   * hold, left) and unassigned. The owner: each vendor's live balance (`?fresh=1` skips the 60 s cache), what members hold
+   * there and what is unallocated. Each answer has `total` for the sidebar.
+   */
+  app.get('/v1/balances', async req => {
+    const fresh = ['1', 'true'].includes(String((req.query as { fresh?: string } | undefined)?.fresh ?? ''));
+    return req.user.role === 'owner' ? ctx.money.ownerBalances(whoOf(req.user), fresh) : ctx.money.memberBalances(whoOf(req.user));
+  });
+  /** Spending and credit moves per vendor, newest first, with actual vs estimated costs. A member: their own; the owner: `userId`. */
+  app.get('/v1/balances/history', async req => {
+    const q = parse(z.object({ vendor: z.union([VendorParam, z.literal('unassigned')]).optional(), userId: z.string().max(80).optional(),
+      limit: z.coerce.number().int().min(1).max(500).optional() }), req.query ?? {});
+    const userId = req.user.role === 'owner' ? q.userId ?? req.user.id : req.user.id; // a member never reads anyone else's
+    if (req.user.role === 'owner' && q.userId) {
+      const [m] = await db.select({ id: users.id }).from(users).where(and(eq(users.id, q.userId), eq(users.studioId, req.user.studioId)));
+      if (!m) throw notFound('Member');
+    }
+    return { items: await ctx.money.vendorHistory(req.user.studioId, userId, { vendor: q.vendor ?? null, limit: q.limit }) };
   });
 
   const memberView = (studioId: string, id: string) => ctx.money.memberView(studioId, id);
