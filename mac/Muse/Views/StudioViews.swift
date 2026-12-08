@@ -40,7 +40,7 @@ struct FigureRow: View {
 }
 
 /// Skeletons shaped like a row of figures.
-private struct FigureSkeleton: View {
+struct FigureSkeleton: View {
     var count: Int
 
     var body: some View {
