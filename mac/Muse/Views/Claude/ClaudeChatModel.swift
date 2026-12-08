@@ -61,6 +61,8 @@ final class ClaudeChatModel {
     @ObservationIgnored private var feedTask: Task<Void, Never>?
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
     @ObservationIgnored private weak var service: ClaudeCodeService?
+    /// Bundle 51: a turn running on the server (members' Claude), so Stop can end it.
+    @ObservationIgnored private var serverTurn: Task<Void, Never>?
     @ObservationIgnored private var lastContext: (kind: String, id: String, fallback: (kind: String, id: String)?)?
     /// Review mode: the sample thread is on screen (reloads leave it alone).
     @ObservationIgnored private var sampleKey: String?
@@ -349,7 +351,20 @@ final class ClaudeChatModel {
     /// The last turn's failure in plain words (nil while running or when it went well).
     var turnError: String? {
         guard !busy, let e = transcript.lastError else { return nil }
-        return ChatLeakFilter.errorWords(e)
+        // Members' Claude refusals ("Not enough Anthropic credit · ask the studio owner…") stay as the server and MUSE say them.
+        return MemberChat.isPlain(e) ? e : ChatLeakFilter.errorWords(e)
+    }
+
+    /// Bundle 51: this panel runs turns on the server (a member, or an owner whose Mac has no Claude Code).
+    var viaServer: Bool {
+        guard let service else { return false }
+        return MemberChat.usesServer(isOwner: service.isOwner, macReady: service.info.ready, members: service.status?.membersInApp)
+    }
+
+    /// The one line a member sees while the owner has members' Claude off (nil otherwise).
+    var memberOffNotice: String? {
+        guard let service else { return nil }
+        return MemberChat.offNotice(isOwner: service.isOwner, members: service.status?.membersInApp)
     }
 
     /// The chat is too full even after MUSE's fresh-space recovery: the error offers New chat.
@@ -375,6 +390,7 @@ final class ClaudeChatModel {
     /// Sends `text` (and images kept on this Mac) as a new turn. False when it can't go now.
     @discardableResult
     private func deliver(_ text: String, images: [ChatPendingImage] = []) -> Bool {
+        if viaServer, memberOffNotice == nil, !text.isEmpty, !busy, let tid = thread?.id { return deliverOnServer(text, chatId: tid) }
         guard !text.isEmpty, !busy, let service, let tid = thread?.id, service.info.ready else { return false }
         // The owner's report (WS18): every message showed twice. The bubble began with the bare words while the runner's
         // echo and the stored copy carry the context line in front, so they never matched. The bubble now begins with the
@@ -394,6 +410,33 @@ final class ClaudeChatModel {
             }
         }
         service.send(threadId: tid, text: outgoing, files: files)
+        return true
+    }
+
+    /// Members' Claude (bundle 51): the turn streams from the server into the transcript. Kept simple for the Android
+    /// mirror: text only; a refusal ends the turn with its plain line.
+    private func deliverOnServer(_ text: String, chatId: String) -> Bool {
+        guard let api = service?.api as? any ClaudeChatTurnAPI else { return false }
+        let outgoing = wrapOutgoing?(text) ?? text
+        transcript.begin(userText: outgoing, source: "app")
+        serverTurn = Task { [weak self] in
+            var ended = false
+            do {
+                for try await e in api.chatTurn(chatId: chatId, text: outgoing, page: nil) {
+                    guard let self, !Task.isCancelled else { return }
+                    if let ce = MemberChat.event(e) {
+                        if case .done = ce { ended = true }
+                        self.transcript.apply(ce)
+                    }
+                }
+            } catch {
+                guard let self else { return }
+                ended = true
+                self.transcript.apply(.done(ok: false, error: Task.isCancelled ? "Stopped." : MemberChat.words(error), model: nil))
+            }
+            if !ended, let self { self.transcript.apply(.done(ok: true, error: nil, model: nil)) }
+            self?.serverTurn = nil
+        }
         return true
     }
 
@@ -434,6 +477,7 @@ final class ClaudeChatModel {
     }
 
     func stop() {
+        if let t = serverTurn { t.cancel(); serverTurn = nil; transcript.apply(.done(ok: false, error: "Stopped.", model: nil)); return }
         guard let service, let tid = thread?.id else { return }
         service.stop(threadId: tid, remoteTurnId: remoteTurn?.id)
     }

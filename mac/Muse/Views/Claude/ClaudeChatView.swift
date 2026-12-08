@@ -190,7 +190,16 @@ struct ClaudeChatView: View {
             // Files on this Mac: Claude's questions before a file or command call wait here.
             if let tid = model.thread?.id { ClaudeFileApprovals(threadId: tid, chatTitle: model.thread?.title) }
             if let activity { activity }
-            composer
+            // Bundle 51: a member while the owner has members' Claude off sees one plain line instead of a composer.
+            if let off = model.memberOffNotice {
+                Text(off).scaled(t.scale.caption, t.roles.ink2).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Space.s4).padding(.vertical, Space.s3)
+                    .overlay(alignment: .top) { Rectangle().fill(t.roles.hairline).frame(height: 1) }
+                    .accessibilityAddTraits(.isStaticText)
+            } else {
+                composer
+            }
         }
     }
 

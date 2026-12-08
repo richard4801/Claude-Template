@@ -500,3 +500,20 @@ extension FakeClaudeAPI: ClaudeMembersAPI {
         return s
     }
 }
+
+extension FakeClaudeAPI: ClaudeChatTurnAPI {
+    /// Demo: members' Claude answers in a line when it's on; off, it refuses as the server does.
+    public func chatTurn(chatId: String, text: String, page: ClaudePage?) -> AsyncThrowingStream<ChatEvent, Error> {
+        let on = locked { membersInApp.enabled && membersInApp.available }
+        return AsyncThrowingStream { cont in
+            guard on else {
+                cont.finish(throwing: ApiError("members_claude_off", "Claude in the app is off for members"))
+                return
+            }
+            cont.yield(.text("Here's a start: "))
+            cont.yield(.text(text))
+            cont.yield(.done(stopReason: "end_turn", usage: nil))
+            cont.finish()
+        }
+    }
+}
