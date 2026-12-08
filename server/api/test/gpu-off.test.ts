@@ -8,7 +8,7 @@ import { openDb } from '../src/db/client.js';
 import { RunpodApi } from '../src/gpu/runpodApi.js';
 import { GPU_OFF_MESSAGE } from '../src/gpu/controller.js';
 import { registryByName } from '../src/claude/registry.js';
-import { client, demoModel, handOver, makeApp, people, type Client } from './helpers.js';
+import { client, demoModel, handOver, makeApp, people, type Client, fund } from './helpers.js';
 import { fakeReplicate, TOKEN } from './fakeReplicate.js';
 
 const UPSCALE = JSON.stringify({ '1080p': { usdPerSec: 0.02, gpuSecPerSec: 8 } });
@@ -44,7 +44,7 @@ for (const variant of [
         REPLICATE_WEB_URL: fake.web, UPSCALE_PRICES: UPSCALE, RUNPOD_NETWORK_VOLUME_ID: 'vol_123', RUNPOD_WORKER_CAPABILITIES: 'h3,viggle,latentsync,lora-train,upscale' },
       { runpod: rp.api, startLoops: false });
       ({ owner, members: [member] } = await people(a, 1) as any);
-      await owner.req('POST', '/v1/wallets/transfer', { toUserId: member.id, tokens: 500 });
+      await fund(owner, member.id, 500, ['replicate', 'runpod']);
       model = (await demoModel(owner)).id;
       await handOver(owner, model, [member]); // member privacy: the member works with her, on their own clip
       await a.ctx.db.insert(clips).values({ id: 'c_off', studioId: await studioOf(a, owner.id), name: 'dance', durationSec: 6, width: 720, height: 1280, fps: 30,
@@ -142,7 +142,7 @@ describe('GPU off · boot', () => {
       // Before: the simulated GPU (standing in for RunPod), renders paused (SPEED 0) so the jobs stay in the line.
       const a = await makeApp({ GPU_MODE: 'simulated', BALANCE_MODE: 'simulated', SPEED: '0' }, { db: dbh, startLoops: false });
       const { owner, members: [member] } = await people(a, 1) as { owner: Client; members: Client[] };
-      await owner.req('POST', '/v1/wallets/transfer', { toUserId: member!.id, tokens: 500 });
+      await fund(owner, member!.id, 500, ['replicate', 'runpod']);
       const model = (await demoModel(owner)).id;
       await handOver(owner, model, [member!]);
       await a.ctx.db.insert(clips).values({ id: 'c_boot', studioId: await studioOf(a, owner.id), name: 'dance', durationSec: 6, width: 720, height: 1280, fps: 30,

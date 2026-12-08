@@ -9,7 +9,7 @@ import { bodySlotOf, clampIdentityRefs, identityRefs } from '../src/images/ident
 import { buildCollage, COLLAGE_MAX_PX, collageLayout, collageMp, labelSvg } from '../src/images/collage.js';
 import { mapModel, safetyTolerance, takesReferenceSheet, type RawModel } from '../src/replicate/mapping.js';
 import { collageLine, refPanelLabel } from '../src/prompt/engine.js';
-import { makeApp, people, demoModel, sse, until, type Client } from './helpers.js';
+import { makeApp, people, demoModel, sse, until, type Client, fund } from './helpers.js';
 import { fakeReplicate, MODELS, TOKEN } from './fakeReplicate.js';
 
 const R = (asset: string) => ({ asset });
@@ -132,7 +132,7 @@ describe('identity images and reference sheets (API, fake Replicate)', () => {
     await a.app.listen({ port: 0, host: '127.0.0.1' });
     base = `http://127.0.0.1:${(a.app.server.address() as any).port}`;
     const p = await people(a, 1); owner = p.owner; tess = p.members[0]!;
-    await owner.req('POST', '/v1/wallets/transfer', { toUserId: tess.id, tokens: 2000 });
+    await fund(owner, tess.id, 2000, ['replicate']);
     modelId = (await demoModel(owner)).id;
     studioId = (await a.ctx.db.select().from(models).where(eq(models.id, modelId)))[0]!.studioId;
   }, 60_000);

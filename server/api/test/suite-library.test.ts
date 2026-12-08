@@ -2,7 +2,7 @@
 // provider: no money.
 import { execFileSync } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { demoModel, makeApp, people, until, type Client } from './helpers.js';
+import { demoModel, makeApp, people, until, type Client, fund } from './helpers.js';
 
 const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version']); execFileSync('ffprobe', ['-version']); return true; } catch { return false; } })();
 const DRAFT = { v: 1, tool: 'shot', quality: 'draft', aspect: '9:16', duration: 5, takes: 1, sound: true };
@@ -14,7 +14,7 @@ describe.skipIf(!hasFfmpeg)('Library collections and the Suite queue (mock provi
     a = await makeApp({ SUITE_MODE: 'mock', SUITE_POLL_MS: '10' });
     ({ owner, members: [member, other] } = await people(a, 2, { topUp: 100 }) as any);
     model = await demoModel(owner);
-    await owner.req('POST', '/v1/wallets/transfer', { toUserId: member.id, tokens: 2000 });
+    await fund(owner, member.id, 2000, ['replicate']);
     // Two photos and a video take to collect.
     const p = (await member.req('POST', '/v1/suite/photos', { modelId: model.id, prompt: 'A café window seat.', count: 2 })).body;
     takeIds.push(...p.takes.map((t: any) => t.id));

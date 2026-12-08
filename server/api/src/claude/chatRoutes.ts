@@ -240,7 +240,7 @@ export async function registerChatRoutes(app: FastifyInstance, ctx: Ctx, claude:
     const attachments = camera ? [] : await storeAttachments(ctx, req.user, t.id, body.attachments);
     // A member's turn: hold first, from their Claude credit only (plain JSON refusal before anything streams).
     const turnId = uid('ct'), who = whoOf(req.user);
-    const holdTokens = member ? await ctx.money.hold(who, turnId, claudeTurnHoldUsd(mc!.model), { perJob: false, note: 'Claude in the app · hold', vendor: 'anthropic', strict: true }) : 0;
+    const holdTokens = member ? await ctx.money.hold(who, turnId, claudeTurnHoldUsd(mc!.model), { perJob: false, note: 'Claude in the app · hold', vendor: 'anthropic' }) : 0;
     const usage: TurnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
     const budgetUsd = member ? ctx.money.toUsd(holdTokens) + ctx.money.toUsd(Math.max(0, (await ctx.money.credit(req.user.id, req.user.studioId, 'anthropic')).tokens)) : undefined;
     reply.hijack();

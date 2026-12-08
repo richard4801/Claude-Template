@@ -7,7 +7,7 @@ import { ledger, takes } from '../src/db/schema.js';
 import { editorAi } from '../src/editor/service.js';
 import { TRANSLATE_MODELS, captionLines, timeLine, translateUsd, type TranslateClient } from '../src/editor/translate.js';
 import { cjkReady, exportNotice, scriptReady } from '../src/editor/scripts.js';
-import { makeApp, people, until, type Client } from './helpers.js';
+import { makeApp, people, until, type Client, fund } from './helpers.js';
 
 describe('translated captions (unit)', () => {
   it('lines break at pauses, sentence ends and 12 words; a translated line shares its time out by word length', () => {
@@ -49,7 +49,7 @@ describe('translate job (fake Claude)', () => {
     const out = lines.filter(l => !(drop && l.i === 0)).map(l => ({ i: l.i, text: `ES ${l.text}` }));
     return { content: [{ type: 'text', text: JSON.stringify({ lines: out }) }], usage: { input_tokens: 50_000, output_tokens: 40_000 }, stop_reason: 'end_turn' };
   } } };
-  beforeAll(async () => { a = await makeApp(); const p = await people(a, 1); owner = p.owner; member = p.members[0]!; await owner.req('POST', '/v1/wallets/transfer', { toUserId: (member as any).id, tokens: 1000, note: 'test' }); editorAi(a.ctx).setTranslateClient(fake); });
+  beforeAll(async () => { a = await makeApp(); const p = await people(a, 1); owner = p.owner; member = p.members[0]!; await fund(owner, (member as any).id, 1000, ['anthropic', 'replicate']); editorAi(a.ctx).setTranslateClient(fake); });
   afterAll(async () => { await a.close(); });
 
   const take = async () => {

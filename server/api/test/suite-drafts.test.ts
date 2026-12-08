@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { aspectOf, draftOf, DraftSchema, draftSummary, RigSchema } from '../src/suite/drafts.js';
-import { demoModel, makeApp, people, until, type Client } from './helpers.js';
+import { demoModel, makeApp, people, until, type Client, fund } from './helpers.js';
 
 const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version']); execFileSync('ffprobe', ['-version']); return true; } catch { return false; } })();
 
@@ -106,7 +106,7 @@ describe.skipIf(!hasFfmpeg)('Drafts per job and the takes feed (mock provider, f
     ({ owner, members: [member] } = await people(a, 1, { topUp: 100 }) as any);
     model = await demoModel(owner);
     model2 = await demoModel(owner);
-    await owner.req('POST', '/v1/wallets/transfer', { toUserId: member.id, tokens: 2000 });
+    await fund(owner, member.id, 2000, ['replicate']);
   });
   afterAll(async () => { await a?.close(); });
   const done = (id: string) => until(async () => { const j = (await owner.req('GET', `/v1/suite/shots/${id}`)).body.job; return j?.state === 'done' || j?.state === 'failed' ? j : null; }, 20_000);

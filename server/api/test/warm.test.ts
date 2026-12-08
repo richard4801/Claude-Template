@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import { jobs, ledger, pods, users, warmSessions } from '../src/db/schema.js';
 import { RunpodApi } from '../src/gpu/runpodApi.js';
-import { client, makeApp, people, demoModel, sse, until, type Client } from './helpers.js';
+import { client, makeApp, people, demoModel, sse, until, type Client, fund } from './helpers.js';
 
 const MIN = 60_000;
 const RATE = 3.99;
@@ -36,7 +36,7 @@ describe('Keep add-on engine ready (was Keep GPU warm), owner-only, simulated GP
     const p = await people(a, 2, { topUp: 1000 });
     owner = p.owner; [m1, m2] = p.members as [Client, Client];
     co = await coOwner(a, owner);
-    for (const m of [m1, m2]) expect((await owner.req('POST', '/v1/wallets/transfer', { toUserId: m.id, tokens: 1500 })).status).toBe(200);
+    for (const m of [m1, m2]) await fund(owner, m.id, 1500, ['runpod']);
   });
   afterAll(async () => { await a.close(); });
   afterEach(async () => { for (const c of [owner, co]) await c.req('POST', '/v1/gpu/warm', { on: false }); });
@@ -188,7 +188,7 @@ describe('Keep add-on engine ready (was Keep GPU warm), owner-only, simulated GP
     await tick(t0 + 6 * MIN + 1);
     const g = (await owner.req('GET', '/v1/gpu/warm')).body;
     expect(g).toMatchObject({ state: 'off', lastOff: { reason: 'credit' } });
-    const back = (await wallet(m2)).tokens;
+    const back = (await wallet(m2)).unassignedTokens; // what was sent without a vendor sits in unassigned
     expect((await owner.req('POST', '/v1/wallets/reclaim', { fromUserId: m2.id, tokens: back - 1500 })).status).toBe(200);
   });
 

@@ -19,7 +19,7 @@ export function fakeRunpod(state: { balance: number; calls?: string[] }) {
 describe('wallets, ledger and caps (owner-loaded studio balance)', () => {
   let a: Awaited<ReturnType<typeof makeApp>>;
   let owner: Client, tess: Client, mo: Client;
-  const rp = { balance: 3 }; // RunPod's own balance no longer backs anything
+  const rp = { balance: 500 }; // RunPod's live balance only caps members' RunPod credit (room enough here)
   beforeAll(async () => {
     a = await makeApp({ BALANCE_MODE: 'runpod', RUNPOD_MIN_BALANCE_USD: '0', SPEED: '100000' }, { runpod: fakeRunpod(rp) });
     const p = await people(a, 2, { topUp: 0 });
@@ -67,14 +67,15 @@ describe('wallets, ledger and caps (owner-loaded studio balance)', () => {
     }
   });
 
+  // Per-vendor money (strict): the members' GPU renders bill RunPod, so their credit goes onto RunPod.
   it('transfer: owner sends tokens; over-allocation is refused', async () => {
-    let r = await owner.req('POST', '/v1/wallets/transfer', { toUserId: tess.id, tokens: 1200, note: 'test phase' });
+    let r = await owner.req('POST', '/v1/wallets/transfer', { toUserId: tess.id, tokens: 1200, note: 'test phase', vendor: 'runpod' });
     expect(r.status).toBe(200);
     expect(r.body.member.tokens).toBe(1200);
     expect(r.body.wallet.availableToSend).toBeCloseTo(8, 6);
     r = await owner.req('POST', '/v1/wallets/transfer', { toUserId: mo.id, tokens: 801 });
     expect(r.status).toBe(402); expect(r.body.code).toBe('over_allocation');
-    expect((await owner.req('POST', '/v1/wallets/transfer', { toUserId: mo.id, tokens: 300 })).status).toBe(200);
+    expect((await owner.req('POST', '/v1/wallets/transfer', { toUserId: mo.id, tokens: 300, vendor: 'runpod' })).status).toBe(200);
     expect((await owner.req('POST', '/v1/wallets/transfer', { toUserId: owner.id, tokens: 1 })).status).toBe(400);
     const rows = await a.ctx.db.select().from(ledger).where(eq(ledger.kind, 'transfer'));
     expect(rows.map(x => [x.userId, x.actorId, x.tokens, x.note])).toContainEqual([tess.id, owner.id, 1200, 'test phase']);
@@ -83,8 +84,8 @@ describe('wallets, ledger and caps (owner-loaded studio balance)', () => {
   });
 
   it('reclaim: only unused tokens come back', async () => {
-    expect((await owner.req('POST', '/v1/wallets/reclaim', { fromUserId: mo.id, tokens: 301 })).status).toBe(400);
-    const r = await owner.req('POST', '/v1/wallets/reclaim', { fromUserId: mo.id, tokens: 100, note: 'not needed' });
+    expect((await owner.req('POST', '/v1/wallets/reclaim', { fromUserId: mo.id, tokens: 301, vendor: 'runpod' })).status).toBe(400);
+    const r = await owner.req('POST', '/v1/wallets/reclaim', { fromUserId: mo.id, tokens: 100, note: 'not needed', vendor: 'runpod' });
     expect(r.body.member.tokens).toBe(200);
     expect(r.body.wallet.availableToSend).toBeCloseTo(6, 6);
     const members = (await owner.req('GET', '/v1/members')).body;

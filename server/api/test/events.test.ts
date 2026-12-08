@@ -3,7 +3,7 @@
 // engines, image models, a template's hidden layers).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EventHub } from '../src/events.js';
-import { demoModel, makeApp, people, sse, until, type Client } from './helpers.js';
+import { demoModel, makeApp, people, sse, until, type Client, fund } from './helpers.js';
 
 const SECRET = 'hidden-laundrette-layer';
 
@@ -40,7 +40,7 @@ describe('live events: owner + member in one studio', () => {
   });
 
   it('a credit transfer: the member gets wallet + balance, the owner gets the member row and the studio card', async () => {
-    expect((await owner.req('POST', '/v1/wallets/transfer', { toUserId: member.id, tokens: 1000 })).status).toBe(200);
+    await fund(owner, member.id, 1000, ['replicate', 'runpod']);
     await until(() => mEs.events.find(e => e.type === 'wallet' && e.wallet.tokens === 1000));
     await until(() => mEs.events.find(e => e.type === 'balance' && e.balance.role === 'member' && e.balance.tokens === 1000));
     const row = await until(() => oEs.events.find(e => e.type === 'member' && e.member.id === member.id && e.member.tokens === 1000));
@@ -89,8 +89,9 @@ describe('live events: owner + member in one studio', () => {
     await until(() => oEs.events.find(e => e.type === 'take' && e.op === 'delete' && e.id === shots[1].id));
     expect(mEs.events.some(e => JSON.stringify(e).includes(plain[0].id))).toBe(false);
     // The shoot's money moved: the member's wallet and the owner's studio card.
-    await until(() => mEs.events.find(e => e.type === 'wallet' && e.wallet.tokens < 1000));
-    await until(() => oEs.events.find(e => e.type === 'member' && e.member.id === member.id && e.member.tokens < 1000));
+    // (The simulated image engine bills no vendor: its photos spend unassigned credit.)
+    await until(() => mEs.events.find(e => e.type === 'wallet' && e.wallet.unassignedTokens < 1000));
+    await until(() => oEs.events.find(e => e.type === 'member' && e.member.id === member.id && e.member.unassignedTokens < 1000));
     memberClean();
   });
 

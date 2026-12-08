@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { makeApp, people, demoModel, type Client } from './helpers.js';
+import { makeApp, people, demoModel, type Client, fund } from './helpers.js';
 import { templates } from '../src/db/schema.js';
 import { applyAfterEffects, faceBox } from '../src/templates/effects.js';
 import { drawVariation, suggestPool } from '../src/templates/prompt.js';
@@ -26,7 +26,7 @@ describe('photo templates', () => {
   beforeAll(async () => {
     a = await makeApp({ DEV_MODE: 'true', BALANCE_MODE: 'simulated', SIM_START_BALANCE: '50', CAP_PER_USER_DAY_USD: '50', CAP_PER_DAY_USD: '100' });
     const p = await people(a, 2); owner = p.owner; tess = p.members[0]!; mo = p.members[1]!;
-    for (const m of [tess, mo]) await owner.req('POST', '/v1/wallets/transfer', { toUserId: m.id, tokens: 1000 });
+    for (const m of [tess, mo]) await fund(owner, m.id, 1000, ['replicate']);
     modelId = (await demoModel(tess)).id;
     await owner.req('PUT', `/v1/models/${modelId}/members`, { userIds: [mo.id] }); // member privacy: tess's model, handed to mo too
   });
@@ -148,13 +148,14 @@ describe('photo templates', () => {
 
   let moShots: any[] = [];
   it('a template shoot: the server builds each prompt, new seeds, different draws, after-effects applied', async () => {
-    const before = (await mo.req('GET', '/v1/wallet')).body.usd;
+    // The simulated image engine bills no vendor: it spends unassigned credit (per-vendor money, strict for vendor runs).
+    const before = (await mo.req('GET', '/v1/wallet')).body.unassignedTokens;
     const r = await mo.req('POST', '/v1/shoots', { modelId, templateId: tpl.id, count: 4, scene: 'ignored', prompt: 'ignored' });
     expect(r.status).toBe(200);
     moShots = r.body;
     expect(moShots).toHaveLength(4);
     // Pass-through pricing: the simulated engine settles to the estimate, 4 × (0.015 + 0.015 × 2 + 0.015 × 0.79 × 3) = $0.3222 → 33 tokens (3 identity images).
-    expect((await mo.req('GET', '/v1/wallet')).body.usd).toBeCloseTo(before - 0.33, 6);
+    expect((await mo.req('GET', '/v1/wallet')).body.unassignedTokens).toBe(before - 33);
     expect(moShots.reduce((t: number, x: any) => t + x.cost, 0)).toBeCloseTo(0.3222, 9);
     for (const s of moShots) {
       expect(s).toMatchObject({ kind: 'shot', templateId: tpl.id, templateName: 'Laundrette night' });

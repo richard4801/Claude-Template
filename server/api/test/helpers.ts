@@ -137,3 +137,15 @@ export async function handOver(owner: Client, modelId: string, members: Client[]
   const r = await owner.req('PUT', `/v1/models/${modelId}/members`, { userIds: members.map(m => m.id) });
   if (r.status !== 200) throw new Error(`hand over failed ${JSON.stringify(r.body)}`);
 }
+
+/**
+ * Per-vendor money (strict, owner 2026-12-08): a member's run spends only their credit on that run's vendor. Tests that
+ * fund a member for vendor work send `tokens` onto each vendor the test's runs bill, and `tokens` unassigned (what runs
+ * that bill no vendor, the simulated engines, still use).
+ */
+export async function fund(owner: Client, memberId: string, tokens: number, vendors: string[]) {
+  for (const vendor of [undefined, ...vendors]) {
+    const r = await owner.req('POST', '/v1/wallets/transfer', { toUserId: memberId, tokens, ...(vendor ? { vendor } : {}) });
+    if (r.status !== 200) throw new Error(`fund ${vendor ?? 'unassigned'} failed ${JSON.stringify(r.body)}`);
+  }
+}

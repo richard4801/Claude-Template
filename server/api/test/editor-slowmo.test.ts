@@ -12,7 +12,7 @@ import { ledger, takes } from '../src/db/schema.js';
 import { editorAi } from '../src/editor/service.js';
 import { SLOWMO_MODEL, slowmoComputeSec, slowmoUsd } from '../src/editor/slowmo.js';
 import { probe } from '../src/replicate/media.js';
-import { makeApp, people, until, type Client } from './helpers.js';
+import { makeApp, people, until, type Client, fund } from './helpers.js';
 import { hasFfmpeg } from './recreate-fixture.js';
 
 describe('slow motion pricing (unit)', () => {
@@ -64,7 +64,7 @@ describe.skipIf(!hasFfmpeg)('slow motion job (fake fal)', () => {
     a = await makeApp({ FAL_KEY: 'test-fal-key', FAL_QUEUE_URL: base });
     const p = await people(a, 1);
     owner = p.owner; member = p.members[0]!;
-    await owner.req('POST', '/v1/wallets/transfer', { toUserId: (member as any).id, tokens: 1000, note: 'test' });
+    await fund(owner, (member as any).id, 1000, ['fal']);
     editorAi(a.ctx).falPollMs = 20;
   }, 60_000);
   afterAll(async () => { await a?.close(); await new Promise(r => fal?.close(r)); });

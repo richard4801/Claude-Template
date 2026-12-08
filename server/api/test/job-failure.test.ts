@@ -15,7 +15,7 @@ import { categoryOf, providerFailure, scrubProviderMessage } from '../src/lib/fa
 import { PHOTO_FAILED, OUT_OF_CREDIT } from '../src/images/service.js';
 import { APP_TOOLS } from '../src/claude/appTools.js';
 import type { AuthUser } from '../src/ctx.js';
-import { makeApp, people, until, type Client } from './helpers.js';
+import { makeApp, people, until, type Client, fund } from './helpers.js';
 
 const FIX = path.join(path.dirname(new URL(import.meta.url).pathname), 'fixtures/byo');
 const fixture = (n: string) => JSON.parse(fs.readFileSync(path.join(FIX, n), 'utf8'));
@@ -97,7 +97,7 @@ describe('Photos on a custom Muapi model that fails at Muapi', () => {
     const a = await makeApp({ PROVIDER_KEYS_SECRET: SECRET, MUAPI_API_URL: `${base}/mu/api/v1`, REPLICATE_API_URL: `${base}/none`,
       SUITE_POLL_MS: '10', REPLICATE_POLL_MS: '10', IMAGE_PROVIDER: 'simulated', SUITE_MODE: 'live' });
     const { owner, members: [member] } = await people(a, 1, { topUp: 100 });
-    await owner.req('POST', '/v1/wallets/transfer', { toUserId: member!.id, tokens: 2000 });
+    await fund(owner, member!.id, 2000, ['muapi', 'replicate']);
     const authUser = async (c: Client, role: 'owner' | 'member'): Promise<AuthUser> => {
       const [u] = await a.ctx.db.select().from(users).where(eq(users.id, c.id));
       const studioId = ((await a.ctx.db.execute(sql`select studio_id from users where id = ${c.id}`)) as any).rows[0].studio_id;

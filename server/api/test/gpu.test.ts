@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import { jobs, ledger, pods, studioSettings, takes } from '../src/db/schema.js';
 import { RunpodApi } from '../src/gpu/runpodApi.js';
-import { makeApp, people, demoModel, type Client } from './helpers.js';
+import { makeApp, people, demoModel, type Client, fund } from './helpers.js';
 
 type Fake = { balance: number; noCredit?: boolean; deployed: { id: string; gpuTypeId: string; token: string; podId: string; env: Record<string, string> }[]; terminated: string[]; unavailable: Set<string> };
 function fakeRunpod(state: Fake) {
@@ -61,7 +61,7 @@ describe('runpod controller: one pod per user', () => {
       PUBLIC_URL: 'http://api.test' }, { runpod: fakeRunpod(rp), startLoops: false });
     const p = await people(a, 3);
     owner = p.owner; [u1, u2, u3] = p.members as [Client, Client, Client];
-    for (const u of [u1, u2, u3]) await owner.req('POST', '/v1/wallets/transfer', { toUserId: u.id, tokens: 500 });
+    for (const u of [u1, u2, u3]) await fund(owner, u.id, 500, ['runpod']);
     model1 = (await demoModel(u1)).id; model2 = model1; model3 = model1;
     await owner.req('PUT', `/v1/models/${model1}/members`, { userIds: [u2.id, u3.id] }); // member privacy: u1's model, handed to u2 and u3
     clip1 = await uploadClip(a, u1); clip2 = await uploadClip(a, u2); clip3 = await uploadClip(a, u3);

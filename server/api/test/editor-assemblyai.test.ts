@@ -9,7 +9,7 @@ import { eq, sql } from 'drizzle-orm';
 import { ledger, takes } from '../src/db/schema.js';
 import { editorAi } from '../src/editor/service.js';
 import { ASSEMBLY_MODEL } from '../src/editor/assemblyai.js';
-import { makeApp, people, until, type Client } from './helpers.js';
+import { makeApp, people, until, type Client, fund } from './helpers.js';
 
 describe('AssemblyAI captions (fake server)', () => {
   let a: Awaited<ReturnType<typeof makeApp>>, owner: Client, member: Client, srv: http.Server;
@@ -43,7 +43,7 @@ describe('AssemblyAI captions (fake server)', () => {
     a = await makeApp({ ASSEMBLYAI_API_KEY: 'test-aai-key', ASSEMBLYAI_API_URL: `http://127.0.0.1:${(srv.address() as AddressInfo).port}` });
     const p = await people(a, 1);
     owner = p.owner; member = p.members[0]!;
-    await owner.req('POST', '/v1/wallets/transfer', { toUserId: (member as any).id, tokens: 1000, note: 'test' });
+    await fund(owner, (member as any).id, 1000, ['assemblyai', 'replicate']);
     editorAi(a.ctx).assembly.pollMs = 10;
   }, 60_000);
   afterAll(async () => { await a?.close(); await new Promise(r => srv?.close(r)); });

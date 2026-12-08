@@ -13,7 +13,7 @@ import * as Live from '../src/prompt/engine.js';
 import { buildInput, mapModel, type RawModel } from '../src/replicate/mapping.js';
 import { estimateOne, exactOne, parseModelPage, priceLine } from '../src/replicate/prices.js';
 import { replicateReferencesFor, referencesFor } from '../src/services/jobs.js';
-import { makeApp, people, demoModel, until, type Client } from './helpers.js';
+import { makeApp, people, demoModel, until, type Client, fund } from './helpers.js';
 import { fakeReplicate } from './fakeReplicate.js';
 
 const FIX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/replicate');
@@ -109,7 +109,7 @@ describe('model tools on a fake Replicate', () => {
     a = await makeApp({ REPLICATE_API_TOKEN: TOKEN, REPLICATE_API_URL: fake.base, REPLICATE_WEB_URL: fake.web, REPLICATE_POLL_MS: '10', BALANCE_MODE: 'simulated',
       CAP_PER_DAY_USD: '1000', CAP_PER_USER_DAY_USD: '1000' });
     const p = await people(a, 1); owner = p.owner; tess = p.members[0]!;
-    await owner.req('POST', '/v1/wallets/transfer', { toUserId: tess.id, tokens: 2000 });
+    await fund(owner, tess.id, 2000, ['replicate']);
     modelId = (await demoModel(owner)).id;
   }, 60_000);
   afterAll(async () => { await a?.close(); await fake?.close(); });

@@ -1,5 +1,5 @@
 // Per-vendor money (owner 2026-12-08): the owner assigns a member credit per vendor; a member's run holds and settles
-// against that vendor's credit (then unassigned, the old wallet); the owner sees each vendor's live balance read from
+// against that vendor's credit only (strict: never unassigned, the old wallet, which waits for the owner to assign it); the owner sees each vendor's live balance read from
 // the vendor's own API (fakes here: no real keys, no paid calls). Owner A, member B (and C, another member).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
@@ -42,30 +42,49 @@ describe('per-vendor credit', () => {
   });
   afterAll(async () => { await a.close(); });
 
-  it('migration: a member\'s old tokens are their "unassigned" credit and keep working; nothing is lost', async () => {
-    // Credit sent the old way (no vendor) is unassigned; a Replicate run with no Replicate credit spends it, as before.
+  it('migration: a member\'s old tokens are their "unassigned" credit: kept, but not spendable on a vendor run until assigned', async () => {
+    // Credit sent the old way (no vendor) is unassigned. Strict (owner 2026-12-08): a Replicate run with no Replicate
+    // credit is refused before it starts, however much unassigned credit there is, and nothing is taken.
     expect((await A.req('POST', '/v1/wallets/transfer', { toUserId: B.id, tokens: 300 })).status).toBe(200);
+    const e = await a.ctx.money.hold(who(B), 'job_legacy0', 1, { perJob: false, vendor: 'replicate' }).catch(x => x);
+    expect(e).toMatchObject({ status: 402, code: 'insufficient_tokens', message: 'Not enough Replicate credit · ask the studio owner to add more', extra: { vendor: 'replicate' } });
+    expect(await wallet(B)).toMatchObject({ tokens: 300, held: 0 });
+    expect(await a.ctx.db.select().from(moneyHolds).where(eq(moneyHolds.refId, 'job_legacy0'))).toEqual([]);
+    // The member's views: unassigned is shown apart, marked not spendable, and not in what they can spend.
+    expect((await B.req('GET', '/v1/wallet')).body).toMatchObject({ tokens: 0, usd: 0, unassignedTokens: 300 });
+    let b = (await B.req('GET', '/v1/balances')).body;
+    expect(b).toMatchObject({ role: 'member', total: { usd: 0 }, unassigned: { leftUsd: 3, spendable: false, note: 'Not spendable until the studio owner assigns it to a vendor' } });
+    expect((await A.req('GET', '/v1/members')).body.find((m: any) => m.id === B.id)).toMatchObject({ unassignedTokens: 300, spendableTokens: 0 });
+    expect((await A.req('GET', '/v1/balances')).body.membersUnassignedNote).toMatch(/can't spend unassigned credit until you assign it/);
+    // The owner moves 100 of it onto Replicate: now the run goes, on Replicate credit only.
+    expect((await A.req('POST', '/v1/wallets/assign', { userId: B.id, vendor: 'replicate', tokens: 100 })).status).toBe(200);
     const h = await a.ctx.money.hold(who(B), 'job_legacy', 1, { perJob: false, vendor: 'replicate' });
     expect(h).toBe(100);
+    expect(await credit(B, 'replicate')).toMatchObject({ tokens: 0, held: 100 });
     expect((await wallet(B)).tokens).toBe(200);
     await a.ctx.money.settle(studioId, B.id, 'job_legacy', h, 0.6, 'test', { estimated: false });
-    expect((await wallet(B)).tokens).toBe(240);
-    expect((await wallet(B)).held).toBe(0);
+    expect(await credit(B, 'replicate')).toMatchObject({ tokens: 40, held: 0 });
+    expect(await wallet(B)).toMatchObject({ tokens: 200, held: 0 });
     const [row] = await a.ctx.db.select().from(ledger).where(and(eq(ledger.jobId, 'job_legacy'), eq(ledger.kind, 'settle')));
     expect(row).toMatchObject({ vendor: 'replicate', estimated: false, amountUsd: 0.6 });
+    // A run that bills no vendor (dev and simulated engines) still uses unassigned.
+    const hn = await a.ctx.money.hold(who(B), 'job_sim', 0.1, { perJob: false, vendor: null });
+    expect(await wallet(B)).toMatchObject({ tokens: 190, held: 10 });
+    await a.ctx.money.release(studioId, B.id, 'job_sim', hn);
     // A hold from before this release has no record: released in full to the wallet, as it was taken.
     await a.ctx.money.release(studioId, B.id, 'job_old_release_noop', 0);
-    const b = (await B.req('GET', '/v1/balances')).body;
-    expect(b).toMatchObject({ role: 'member', unassigned: { leftUsd: 2.4 }, total: { usd: 2.4 } });
-    expect(b.vendors.find((v: any) => v.vendor === 'replicate')).toMatchObject({ spentUsd: 0.6, leftUsd: 0 });
+    expect(await wallet(B)).toMatchObject({ tokens: 200, held: 0 });
+    b = (await B.req('GET', '/v1/balances')).body;
+    expect(b).toMatchObject({ unassigned: { leftUsd: 2, spendable: false }, total: { usd: 0.4 } });
+    expect(b.vendors.find((v: any) => v.vendor === 'replicate')).toMatchObject({ spentUsd: 0.6, leftUsd: 0.4 });
   });
 
-  it('a run holds and settles on THAT vendor\'s credit first; release returns it there', async () => {
+  it('a run holds and settles on THAT vendor\'s credit only; release returns it there', async () => {
     expect((await A.req('POST', '/v1/wallets/transfer', { toUserId: B.id, tokens: 200, vendor: 'muapi' })).status).toBe(200);
     expect((await credit(B, 'muapi'))).toMatchObject({ tokens: 200, held: 0 });
     const h = await a.ctx.money.hold(who(B), 'job_mu', 1.5, { perJob: false, vendor: 'muapi' });
     expect(await credit(B, 'muapi')).toMatchObject({ tokens: 50, held: 150 });
-    expect((await wallet(B)).tokens).toBe(240); // unassigned untouched
+    expect((await wallet(B)).tokens).toBe(200); // unassigned untouched
     expect((await a.ctx.db.select().from(moneyHolds).where(eq(moneyHolds.refId, 'job_mu')))[0]).toMatchObject({ vendor: 'muapi', vendorTokens: 150, walletTokens: 0 });
     await a.ctx.money.settle(studioId, B.id, 'job_mu', h, 1.0, 'Video', { estimated: false });
     expect(await credit(B, 'muapi')).toMatchObject({ tokens: 100, held: 0 });
@@ -74,34 +93,35 @@ describe('per-vendor credit', () => {
     const h2 = await a.ctx.money.hold(who(B), 'job_mu2', 0.8, { perJob: false, vendor: 'muapi' });
     await a.ctx.money.release(studioId, B.id, 'job_mu2', h2, 'failed');
     expect(await credit(B, 'muapi')).toMatchObject({ tokens: 100, held: 0 });
-    // Short on the vendor: the rest comes from unassigned (and goes back there).
-    const h3 = await a.ctx.money.hold(who(B), 'job_mu3', 1.5, { perJob: false, vendor: 'muapi' });
-    expect(await credit(B, 'muapi')).toMatchObject({ tokens: 0, held: 100 });
-    expect((await wallet(B))).toMatchObject({ tokens: 190, held: 50 });
-    await a.ctx.money.release(studioId, B.id, 'job_mu3', h3, 'failed');
+    // Short on the vendor with unassigned to spare (200): refused, never topped up from unassigned; nothing held.
+    const e = await a.ctx.money.hold(who(B), 'job_mu3', 1.5, { perJob: false, vendor: 'muapi' }).catch(x => x);
+    expect(e).toMatchObject({ status: 402, code: 'insufficient_tokens', message: 'Not enough Muapi credit · ask the studio owner to add more', extra: { vendor: 'muapi' } });
     expect(await credit(B, 'muapi')).toMatchObject({ tokens: 100, held: 0 });
-    expect((await wallet(B))).toMatchObject({ tokens: 240, held: 0 });
+    expect(await wallet(B)).toMatchObject({ tokens: 200, held: 0 });
+    expect(await a.ctx.db.select().from(moneyHolds).where(eq(moneyHolds.refId, 'job_mu3'))).toEqual([]);
   });
 
-  it('an overrun settles from the vendor credit, then unassigned, then studio overhead', async () => {
+  it('an overrun settles from that vendor\'s credit, then studio overhead; never from unassigned', async () => {
     const h = await a.ctx.money.hold(who(B), 'job_over', 0.5, { perJob: false, vendor: 'muapi' }); // 50 of B's 100 muapi tokens
     await a.ctx.money.settle(studioId, B.id, 'job_over', h, 4.0, 'ran long', { estimated: false });
+    // $0.50 held + the other $0.50 of Muapi credit; the last $3.00 is the studio's overhead.
     expect(await credit(B, 'muapi')).toMatchObject({ tokens: 0, held: 0 });
-    expect((await wallet(B)).tokens).toBe(0); // 240 of unassigned covered 2.4 more; the last 0.6 is overhead
+    expect(await wallet(B)).toMatchObject({ tokens: 200, held: 0 }); // unassigned untouched
     const over = await a.ctx.db.select().from(ledger).where(and(eq(ledger.jobId, 'job_over'), eq(ledger.kind, 'overhead')));
-    expect(over[0]!.amountUsd).toBeCloseTo(0.6, 6);
+    expect(over[0]!.amountUsd).toBeCloseTo(3.0, 6);
+    expect(await a.ctx.db.select().from(moneyHolds).where(eq(moneyHolds.refId, 'job_over'))).toEqual([]);
   });
 
-  it('no credit on that vendor (and none unassigned) is a plain refusal before anything starts', async () => {
+  it('no credit on that vendor is a plain refusal before anything starts, whatever is unassigned', async () => {
     const e = await a.ctx.money.hold(who(B), 'job_fal', 0.2, { perJob: false, vendor: 'fal' }).catch(x => x);
     expect(e).toMatchObject({ status: 402, code: 'insufficient_tokens', message: 'Not enough fal credit · ask the studio owner to add more' });
     expect(e.extra).toEqual({ vendor: 'fal' }); // the apps' existing insufficient_tokens handling, with the vendor named
     expect(await a.ctx.db.select().from(moneyHolds).where(eq(moneyHolds.refId, 'job_fal'))).toEqual([]);
-    // Strict (members' Claude): unassigned credit doesn't count, only Anthropic credit.
+    // Members' Claude too: unassigned credit doesn't count, only Anthropic credit.
     await A.req('POST', '/v1/wallets/transfer', { toUserId: B.id, tokens: 500 });
-    const s = await a.ctx.money.hold(who(B), 'turn_x', 0.2, { perJob: false, vendor: 'anthropic', strict: true }).catch(x => x);
+    const s = await a.ctx.money.hold(who(B), 'turn_x', 0.2, { perJob: false, vendor: 'anthropic' }).catch(x => x);
     expect(s).toMatchObject({ code: 'insufficient_tokens', message: 'Not enough Claude (Anthropic) credit · ask the studio owner to add more' });
-    expect((await wallet(B)).tokens).toBe(500);
+    expect((await wallet(B)).tokens).toBe(700);
   });
 
   it('allocation limits: a vendor with a live balance caps what members can hold there; others follow the studio balance', async () => {
@@ -117,8 +137,8 @@ describe('per-vendor credit', () => {
     expect((await A.req('POST', '/v1/wallets/assign', { userId: B.id, vendor: 'wavespeed', tokens: 150 })).body.code).toBe('over_vendor_balance');
     const m = (await A.req('POST', '/v1/wallets/assign', { userId: B.id, vendor: 'wavespeed', tokens: 100 })).body.member;
     expect(m.vendors.find((v: any) => v.vendor === 'wavespeed')).toMatchObject({ tokens: 500 });
-    expect(m.unassignedTokens).toBe(400);
-    expect((await A.req('POST', '/v1/wallets/assign', { userId: B.id, vendor: 'wavespeed', tokens: -50 })).body.member.unassignedTokens).toBe(450);
+    expect(m.unassignedTokens).toBe(600);
+    expect((await A.req('POST', '/v1/wallets/assign', { userId: B.id, vendor: 'wavespeed', tokens: -50 })).body.member.unassignedTokens).toBe(650);
     expect((await A.req('POST', '/v1/wallets/assign', { userId: B.id, vendor: 'wavespeed', tokens: -5000 })).status).toBe(400);
     // Replicate has no balance API: only the studio balance (recorded top-ups) limits it.
     expect((await A.req('POST', '/v1/wallets/transfer', { toUserId: C.id, tokens: 2000, vendor: 'replicate' })).status).toBe(200);
@@ -183,7 +203,7 @@ describe('per-vendor credit', () => {
   it('privacy: a member sees only their own credit and history, never the owner\'s vendor balances or another member\'s', async () => {
     const mb = (await B.req('GET', '/v1/balances?fresh=1')).body;
     expect(mb.role).toBe('member');
-    expect(JSON.stringify(mb)).not.toMatch(/balanceUsd|allocatedUsd|unallocated|studio/);
+    expect(JSON.stringify(mb)).not.toMatch(/balanceUsd|allocatedUsd|unallocated|"studio"|studioBalance/);
     expect(mb.vendors.map((v: any) => v.vendor)).not.toContain('fal');
     expect(mb.vendors.find((v: any) => v.vendor === 'wavespeed')).toMatchObject({ loadedUsd: 4.5, leftUsd: 4.5 });
     // History: B's own, whatever userId says; the owner may read C's.

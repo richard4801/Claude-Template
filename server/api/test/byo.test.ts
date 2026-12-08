@@ -16,7 +16,7 @@ import { keyFromSecret, last4, openKey, sealKey } from '../src/byo/crypto.js';
 import { imageInput } from '../src/byo/service.js';
 import { byoInput } from '../src/suite/inputs.js';
 import { modelById } from '../src/suite/registry.js';
-import { makeApp, people, until, type Client } from './helpers.js';
+import { makeApp, people, until, type Client, fund } from './helpers.js';
 
 const FIX = path.join(path.dirname(new URL(import.meta.url).pathname), 'fixtures/byo');
 const fixture = (n: string) => JSON.parse(fs.readFileSync(path.join(FIX, n), 'utf8'));
@@ -259,7 +259,7 @@ describe('Bring your own provider · API against a FAKE Replicate and fal (recor
     calls.length = 0;
     const a = await makeApp(env({ SUITE_MODE: 'mock', SUITE_MOCK_CHARGE: 'true' }));
     const { owner, members: [member] } = await people(a, 1, { topUp: 100 });
-    await owner.req('POST', '/v1/wallets/transfer', { toUserId: member!.id, tokens: 2000 });
+    await fund(owner, member!.id, 2000, ['replicate', 'fal']);
     try {
       const p = (await owner.req('POST', '/v1/providers', { kind: 'replicate', apiKey: R8_GOOD })).body;
       const vm = (await owner.req('POST', `/v1/providers/${p.id}/models`, { ref: 'acme/motion-1', displayName: 'House Motion' })).body;

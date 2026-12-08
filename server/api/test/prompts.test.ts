@@ -11,7 +11,7 @@ import { SUITE_PROMPT_DEFS } from '../src/suite/prompts.js';
 import { exampleFor, libraryDefaults } from '../src/prompt/service.js';
 import { planShotImages } from '../src/images/service.js';
 import { buildTemplatePrompt } from '../src/templates/prompt.js';
-import { makeApp, people, demoModel, until, sse, type Client } from './helpers.js';
+import { makeApp, people, demoModel, until, sse, type Client, fund } from './helpers.js';
 import { fakeReplicate, MODELS, TOKEN } from './fakeReplicate.js';
 
 const FIX = path.resolve(__dirname, '../../../android/core/src/test/resources');
@@ -108,7 +108,7 @@ describe('shoot references and prompt library (API, fake Replicate)', () => {
     await a.app.listen({ port: 0, host: '127.0.0.1' });
     base = `http://127.0.0.1:${(a.app.server.address() as any).port}`;
     const p = await people(a, 1); owner = p.owner; tess = p.members[0]!;
-    await owner.req('POST', '/v1/wallets/transfer', { toUserId: tess.id, tokens: 2000 });
+    await fund(owner, tess.id, 2000, ['replicate']);
     modelId = (await demoModel(owner)).id;
   }, 60_000);
   afterAll(async () => { await a?.close(); await fake?.close(); });

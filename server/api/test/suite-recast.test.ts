@@ -16,7 +16,7 @@ import { buildInput } from '../src/suite/inputs.js';
 import { ShotRequestSchema, type Character } from '../src/suite/plan.js';
 import { buildRecastPlan, castOrder, pickRecast, recastFit, whoWords, type CastMember } from '../src/suite/recast.js';
 import { modelById, RECAST_LADDER, TIERS } from '../src/suite/registry.js';
-import { demoModel, makeApp, people, until, type Client } from './helpers.js';
+import { demoModel, makeApp, people, until, type Client, fund } from './helpers.js';
 
 const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version']); execFileSync('ffprobe', ['-version']); return true; } catch { return false; } })();
 const ALL = new Set(['replicate', 'fal', 'mock'] as const) as Set<any>;
@@ -109,7 +109,7 @@ describe.skipIf(!hasFfmpeg)('Recast · API on the mock provider', () => {
   beforeAll(async () => {
     a = await makeApp({ SUITE_MODE: 'mock', SUITE_POLL_MS: '10' });
     ({ owner, members: [mem] } = await people(a, 1, { topUp: 100 }) as any);
-    await owner.req('POST', '/v1/wallets/transfer', { toUserId: mem.id, tokens: 3000 });
+    await fund(owner, mem.id, 3000, ['fal', 'replicate']);
     mia = await demoModel(owner);
     leo = await demoModel(owner);
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'muse-recast-'));

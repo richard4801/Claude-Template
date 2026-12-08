@@ -100,7 +100,8 @@ export class VendorBalances {
   async liveUsd(studioId: string, vendor: Vendor): Promise<number | null> {
     const acc = await this.accounts(studioId);
     if (!acc.has(vendor)) return null;
-    return (await this.one(studioId, vendor, acc.get(vendor)!, false)).balanceUsd;
+    const b = await this.one(studioId, vendor, acc.get(vendor)!, false);
+    return b.source === 'vendor' ? b.balanceUsd : null; // a dev stand-in (simulated) isn't a real balance: no limit from it
   }
   clear() { this.cache.clear(); }
 }

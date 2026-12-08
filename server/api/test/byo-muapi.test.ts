@@ -14,7 +14,7 @@ import { byoProviders, ledger } from '../src/db/schema.js';
 import { analyse } from '../src/byo/classify.js';
 import { MuapiAdapter, muapiError, muapiSchema, validSegment } from '../src/byo/adapters.js';
 import { keyFromSecret, openKey } from '../src/byo/crypto.js';
-import { makeApp, people, until } from './helpers.js';
+import { makeApp, people, until, fund } from './helpers.js';
 
 const FIX = path.join(path.dirname(new URL(import.meta.url).pathname), 'fixtures/byo');
 const fixture = (n: string) => JSON.parse(fs.readFileSync(path.join(FIX, n), 'utf8'));
@@ -271,7 +271,7 @@ describe('Bring your own provider · Muapi against a FAKE Muapi (recorded fixtur
   it('members (4c) see every Muapi model the owner hasn\'t hidden, by display name with the provider\'s name while shown; never refs, keys or cost', async () => {
     const a = await makeApp(env({ SUITE_MODE: 'mock', SUITE_MOCK_CHARGE: 'true' }));
     const { owner, members: [member] } = await people(a, 1, { topUp: 100 });
-    await owner.req('POST', '/v1/wallets/transfer', { toUserId: member!.id, tokens: 2000 });
+    await fund(owner, member!.id, 2000, ['muapi']);
     try {
       const p = (await owner.req('POST', '/v1/providers', { kind: 'muapi', apiKey: MU_GOOD })).body;
       const vm = (await owner.req('POST', `/v1/providers/${p.id}/models`, { ref: 'kling-v2.1-pro-i2v', displayName: 'House Motion' })).body;
@@ -341,7 +341,7 @@ describe('Bring your own provider · Muapi against a FAKE Muapi (recorded fixtur
     calls.length = 0;
     const a = await makeApp(env({ SUITE_MODE: 'live' }));
     const { owner, members: [member] } = await people(a, 1, { topUp: 100 });
-    await owner.req('POST', '/v1/wallets/transfer', { toUserId: member!.id, tokens: 2000 });
+    await fund(owner, member!.id, 2000, ['muapi']);
     try {
       const p = (await owner.req('POST', '/v1/providers', { kind: 'muapi', apiKey: MU_GOOD })).body;
       const vm = (await owner.req('POST', `/v1/providers/${p.id}/models`, { ref: 'seedance-2-t2v' })).body;

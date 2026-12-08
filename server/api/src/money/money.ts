@@ -9,9 +9,11 @@
 //   hold in full on failure. Fixed-price work (shoots, outfit sets, sheet fills, LoRA sets) is charged at once.
 // - Caps: per job, per user per day (owner-configurable per user), and per studio per day.
 // - Per-vendor credit (owner 2026-12-08): the owner assigns a member credit on each vendor account ("$10 on WaveSpeed",
-//   vendor_credits). A member's run holds and settles against their credit on THAT vendor first, then their
-//   "unassigned" credit (the token wallet from before, which the owner can move onto a vendor); neither enough is a plain
-//   refusal. Each open hold records where its tokens came from (money_holds) so release and settle return them there.
+//   vendor_credits). A member's run holds and settles against their credit on THAT vendor only (owner 2026-12-08,
+//   strict): not enough is a plain refusal before anything starts. "Unassigned" credit (the token wallet from before) is
+//   not spendable on a vendor run: it is a pool the owner moves onto vendors (POST /v1/wallets/assign). Only a run that
+//   bills no vendor (dev and simulated engines) uses it. Each open hold records where its tokens came from (money_holds)
+//   so release and settle return them there.
 //   Ledger rows carry the vendor, and spend rows say whether the amount is MUSE's quote (`estimated`) or metered.
 // All money operations for a studio run one at a time (single API instance), so two jobs can't overspend a wallet.
 import { assignmentsByUser } from '../auth/access.js';
@@ -234,14 +236,19 @@ export class Money {
       : new ApiError(402, 'insufficient_tokens', `Not enough tokens · ask the studio owner for more (you have ${have})`);
   }
   /** A member's split of `tokens` for a vendor run: their credit on that vendor first, then unassigned. Throws when short. */
-  private async splitFor(u: Who, tokens: number, vendor: Vendor | null | undefined, strict = false) {
+  /**
+   * A member's split of `tokens`: on a vendor run, all from their credit on THAT vendor (strict, owner 2026-12-08: never
+   * from unassigned); a run that bills no vendor (dev and simulated engines), from unassigned. Throws when short.
+   */
+  private async splitFor(u: Who, tokens: number, vendor: Vendor | null | undefined) {
+    if (vendor) {
+      const c = await this.credit(u.id, u.studioId, vendor);
+      if (tokens > Math.max(0, c.tokens)) throw this.shortOf(vendor, c.tokens);
+      return { fromV: tokens, fromW: 0 };
+    }
     const w = await this.wallet(u.id, u.studioId);
-    const c = vendor ? await this.credit(u.id, u.studioId, vendor) : null;
-    const fromV = Math.min(tokens, Math.max(0, c?.tokens ?? 0));
-    const fromW = tokens - fromV;
-    // `strict`: only that vendor's credit counts (members' Claude needs Anthropic credit itself).
-    if (fromW > (strict ? 0 : Math.max(0, w.tokens))) throw this.shortOf(vendor, w.tokens + (c?.tokens ?? 0));
-    return { fromV, fromW };
+    if (tokens > Math.max(0, w.tokens)) throw this.shortOf(null, w.tokens);
+    return { fromV: 0, fromW: tokens };
   }
   /** The owner's per-member daily cap on a vendor (spend today on it + its holds). */
   private async checkVendorCap(u: Who, vendor: Vendor, costUsd: number) {
@@ -286,7 +293,7 @@ export class Money {
   }
 
   /** Holds the estimate for a job. Throws insufficient_* or a cap error before anything starts. */
-  hold(u: Who, jobId: string, costUsd: number, opts: { perJob: boolean; note?: string; vendor?: Vendor | null; strict?: boolean }) {
+  hold(u: Who, jobId: string, costUsd: number, opts: { perJob: boolean; note?: string; vendor?: Vendor | null }) {
     return this.lock.run(u.studioId, async () => {
       const tokens = this.toTokens(costUsd), vendor = opts.vendor ?? null;
       await this.checkCaps(u, costUsd, opts);
@@ -297,7 +304,7 @@ export class Money {
         await this.moveWallet(u.id, { held: tokens });
       } else {
         if (vendor) await this.checkVendorCap(u, vendor, costUsd);
-        ({ fromV, fromW } = await this.splitFor(u, tokens, vendor, !!opts.strict && !!vendor));
+        ({ fromV, fromW } = await this.splitFor(u, tokens, vendor));
         if (fromV) await this.moveCredit(u.id, vendor!, { tokens: -fromV, held: fromV });
         await this.moveWallet(u.id, { tokens: -fromW, held: fromW });
       }
@@ -341,12 +348,13 @@ export class Money {
       if (role === 'owner') {
         await this.moveWallet(userId, { held: -holdTokens });
       } else {
-        // Spent from the hold (vendor part first), then any overrun from the vendor's credit, then the wallet; beyond
-        // both it is studio overhead (the owner's real money).
+        // Spent from the hold (vendor part first), then any overrun from that vendor's credit; beyond it is studio
+        // overhead (the owner's real money). Never from unassigned on a vendor run (strict); a run that bills no vendor
+        // takes an overrun from unassigned, as before.
         const useV = Math.min(want, vt), useW = Math.min(want - useV, wt);
         let over = want - useV - useW, extraV = 0, extraW = 0;
         if (over > 0 && vendor) { const c = await this.credit(userId, studioId, vendor); extraV = Math.min(over, Math.max(0, c.tokens)); over -= extraV; }
-        if (over > 0) { const w = await this.wallet(userId, studioId); extraW = Math.min(over, Math.max(0, w.tokens)); over -= extraW; }
+        if (over > 0 && !vendor) { const w = await this.wallet(userId, studioId); extraW = Math.min(over, Math.max(0, w.tokens)); over -= extraW; }
         if (over > 0) { overheadUsd = Math.max(0, actualUsd - this.toUsd(want - over)); want -= over; }
         if (vt || extraV) await this.moveCredit(userId, (h?.vendor ?? vendor) as Vendor, { tokens: vt - useV - extraV, held: -vt });
         await this.moveWallet(userId, { tokens: wt - useW - extraW, held: -wt });
@@ -423,14 +431,12 @@ export class Money {
       let paid = usd, rest = 0, tokens = 0;
       if (role !== 'owner') {
         // `wantTokens`: the caller rounds a running total (per-minute warm GPU lines), so small lines don't each round up.
-        // GPU time is RunPod's: the member's RunPod credit first, then unassigned.
+        // GPU time is RunPod's: from the member's RunPod credit (never unassigned); the rest is studio overhead.
         const want = wantTokens ?? this.toTokens(usd);
-        const c = await this.credit(userId, studioId, 'runpod'), w = await this.wallet(userId, studioId);
-        const fromV = Math.min(want, Math.max(0, c.tokens)), fromW = Math.min(want - fromV, Math.max(0, w.tokens));
-        tokens = fromV + fromW;
+        const c = await this.credit(userId, studioId, 'runpod');
+        tokens = Math.min(want, Math.max(0, c.tokens));
         if (tokens < want) { paid = Math.min(usd, this.toUsd(tokens)); rest = usd - paid; }
-        if (fromV) await this.moveCredit(userId, 'runpod', { tokens: -fromV });
-        if (fromW) await this.moveWallet(userId, { tokens: -fromW });
+        if (tokens) await this.moveCredit(userId, 'runpod', { tokens: -tokens });
       }
       await this.row({ studioId, userId, actorId: userId, jobId, kind, tokens: -tokens, amountUsd: paid, vendor: 'runpod', note });
       if (rest > EPS) await this.row({ studioId, userId: null, actorId: userId, jobId, kind: 'overhead', amountUsd: rest, vendor: 'runpod', note: `${note}: over the member wallet` });
@@ -440,7 +446,7 @@ export class Money {
   /** What this user can still spend in USD (member: wallet; owner: what the studio balance leaves). Null = unknown. */
   async spendableUsd(u: Who): Promise<number | null> {
     if (u.role === 'owner') return (await this.ownerAvailable(u.studioId)).usd;
-    return this.toUsd((await this.wallet(u.id, u.studioId)).tokens + (await this.vendorTokens(u.id)).tokens);
+    return this.toUsd((await this.vendorTokens(u.id)).tokens); // unassigned isn't spendable until the owner assigns it
   }
 
   async clearFailNext(studioId: string) {
@@ -578,9 +584,12 @@ export class Money {
     // A vendor with nothing loaded, spent, held or left (a refusal made the row) isn't shown.
     const shown = list.filter(x => x.loadedUsd || x.spentUsd || x.heldUsd || x.leftUsd || x.capPerDayUsd != null);
     const w = await this.wallet(u.id, u.studioId);
+    // Unassigned: credit the owner sent without a vendor (and every member's credit from before per-vendor money). Not
+    // spendable on a run until the owner assigns it to a vendor, so it isn't in the total.
     const unassigned = { leftUsd: this.toUsd(Math.max(0, w.tokens)), leftTokens: Math.max(0, w.tokens), heldUsd: this.toUsd(w.held),
-      spentUsd: r8(Number(spent.find(x => !x.vendor)?.s ?? 0)) };
-    const total = r8(list.reduce((a, x) => a + x.leftUsd, 0) + unassigned.leftUsd);
+      spentUsd: r8(Number(spent.find(x => !x.vendor)?.s ?? 0)), spendable: false as const,
+      note: w.tokens > 0 ? 'Not spendable until the studio owner assigns it to a vendor' : undefined };
+    const total = r8(list.reduce((a, x) => a + x.leftUsd, 0));
     return { role: 'member' as const, total: { usd: total, label: `$${total.toFixed(2)} left` }, vendors: shown, unassigned, tokenUsd: this.rate };
   }
 
@@ -616,7 +625,9 @@ export class Money {
     return {
       role: 'owner' as const,
       total: { usd: total, complete: missing.length === 0, missing, label: missing.length ? `$${total.toFixed(2)} + ${missing.length} not readable` : `$${total.toFixed(2)}` },
-      vendors, membersUnassignedUsd: this.toUsd(Number(unassignedAll[0]?.s ?? 0)), studio: await this.studioTotals(u.studioId), tokenUsd: this.rate,
+      vendors, membersUnassignedUsd: this.toUsd(Number(unassignedAll[0]?.s ?? 0)),
+      membersUnassignedNote: 'Members can\'t spend unassigned credit until you assign it to a vendor (Members → assign)',
+      studio: await this.studioTotals(u.studioId), tokenUsd: this.rate,
     };
   }
 
@@ -643,8 +654,9 @@ export class Money {
     const month = await this.spend(u.studioId, monthStart(now), u.id);
     const vt = owner ? { tokens: 0, held: 0 } : await this.vendorTokens(u.id);
     const base = { userId: u.id, role: u.role, tokenUsd: this.rate, heldTokens: w.held + vt.held, heldUsd: this.toUsd(w.held + vt.held), todayUsd: today, monthUsd: month };
-    // A member's tokens: everything they can spend (credit on every vendor + unassigned); GET /v1/balances splits it.
-    if (!owner) return { ...base, tokens: w.tokens + vt.tokens, usd: this.toUsd(w.tokens + vt.tokens), unassignedTokens: w.tokens, balanceSource: 'wallet' as const };
+    // A member's tokens: what they can spend (their credit on every vendor). Unassigned credit isn't spendable until the
+    // owner assigns it to a vendor: shown apart (`unassignedTokens`); GET /v1/balances splits it per vendor.
+    if (!owner) return { ...base, tokens: vt.tokens, usd: this.toUsd(vt.tokens), unassignedTokens: w.tokens, balanceSource: 'wallet' as const };
     const a = await this.ownerAvailable(u.studioId);
     const tokens = Math.max(0, Math.floor(Math.round(a.usd / this.rate * 1e6) / 1e6 + EPS));
     return { ...base, tokens, usd: a.usd, availableToSend: a.usd, studioBalance: a.studioUsd, balanceSource: 'studio' as const, membersUnspentUsd: a.membersUnspentUsd };
@@ -682,6 +694,7 @@ export class Money {
       id: u.id, email: u.email, role: u.role, tokens: w.tokens + vTokens, usd: this.toUsd(w.tokens + vTokens), heldTokens: w.held + vHeld,
       // Per-vendor credit (2026-12-08): unassigned + each vendor's left / held / daily cap.
       unassignedTokens: u.role === 'member' ? w.tokens : undefined,
+      spendableTokens: u.role === 'member' ? vTokens : undefined, // only vendor credit is spendable; unassigned waits to be assigned
       vendors: u.role === 'member' ? vc.map(c => ({ vendor: c.vendor, name: VENDOR_NAMES[c.vendor as Vendor] ?? c.vendor, tokens: c.tokens, usd: this.toUsd(c.tokens), heldTokens: c.held, capPerDayUsd: c.capPerDay ?? null })) : undefined,
       todayUsd: await this.spend(studioId, dayStart(), u.id), monthUsd: await this.spend(studioId, monthStart(), u.id),
       lastActiveAt: u.lastActiveAt, disabled: !!u.disabledAt, capPerJob: caps.perJob, capPerDay: caps.perUserDay, createdAt: u.createdAt,
