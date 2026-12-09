@@ -223,3 +223,57 @@ describe('per-vendor credit', () => {
       expect([(await B.req(m, u, body)).status, u]).toEqual([403, u]);
   });
 });
+
+// Strict-mode audit (coordinator 2026-12-08): every paid path names its vendor; a member's paid run that still bills no
+// vendor in production (simulated photos, the mock suite, a custom-http image endpoint) is refused plainly, never paid
+// from unassigned. Dev setups keep spending unassigned on those (NO_VENDOR_RUNS, default by NODE_ENV + DEV_MODE).
+describe('no-vendor runs in production', () => {
+  let a: Awaited<ReturnType<typeof makeApp>>, A: Client, B: Client, studioId: string;
+  const who = (c: Client) => ({ id: c.id, studioId, role: c.role as 'owner' | 'member' });
+  beforeAll(async () => {
+    a = await makeApp({ BALANCE_MODE: 'simulated', NO_VENDOR_RUNS: 'refuse', IMAGE_PROVIDER: 'simulated', CAP_PER_USER_DAY_USD: '1000', CAP_PER_DAY_USD: '1000', CAP_PER_JOB_USD: '1000' });
+    const p = await people(a, 1, { topUp: 100 }); A = p.owner; B = p.members[0]!;
+    studioId = (await ensureStudio(a.ctx)).id;
+    expect((await A.req('POST', '/v1/wallets/transfer', { toUserId: B.id, tokens: 500 })).status).toBe(200); // unassigned
+  });
+  afterAll(async () => { await a.close(); });
+
+  it('the default: refuse in production, unassigned in dev', async () => {
+    const { loadConfig } = await import('../src/config.js');
+    expect(loadConfig({ NODE_ENV: 'production', DATABASE_URL: 'postgres://u@h/db' }).noVendorRuns).toBe('refuse');
+    expect(loadConfig({ NODE_ENV: 'production', DEV_MODE: 'true' }).noVendorRuns).toBe('unassigned');
+    expect(loadConfig({ NODE_ENV: 'development' }).noVendorRuns).toBe('unassigned');
+    expect(a.ctx.config.noVendorRuns).toBe('refuse');
+  });
+
+  it('a member\'s paid run with no vendor is refused before it starts, with unassigned credit to spare', async () => {
+    const e = await a.ctx.money.hold(who(B), 'job_nov', 0.2, { perJob: false, vendor: null }).catch(x => x);
+    expect(e).toMatchObject({ status: 402, code: 'no_vendor', message: "This can't be charged to a provider yet · ask the studio owner" });
+    expect(await a.ctx.money.wallet(B.id, studioId)).toMatchObject({ tokens: 500, held: 0 });
+    expect(await a.ctx.db.select().from(moneyHolds).where(eq(moneyHolds.refId, 'job_nov'))).toEqual([]);
+    // Free runs, the owner's own runs and vendor runs aren't affected.
+    expect(Math.abs(await a.ctx.money.hold(who(B), 'job_free', 0, { perJob: false, vendor: null }))).toBe(0);
+    const ho = await a.ctx.money.hold(who(A), 'job_own', 0.2, { perJob: false, vendor: null });
+    await a.ctx.money.release(studioId, A.id, 'job_own', ho);
+    expect((await A.req('POST', '/v1/wallets/transfer', { toUserId: B.id, tokens: 100, vendor: 'replicate' })).status).toBe(200);
+    const hv = await a.ctx.money.hold(who(B), 'job_rep', 0.2, { perJob: false, vendor: 'replicate' });
+    await a.ctx.money.release(studioId, B.id, 'job_rep', hv);
+  });
+
+  it('over HTTP: a member\'s photos on the simulated engine are refused plainly; nothing is made or held', async () => {
+    const { demoModel } = await import('./helpers.js');
+    const modelId = (await demoModel(A, { share: true })).id;
+    const r = await B.req('POST', '/v1/shoots', { modelId, count: 1 });
+    expect(r.status).toBe(402);
+    expect(r.body).toMatchObject({ code: 'no_vendor', error: "This can't be charged to a provider yet · ask the studio owner" });
+    expect(await a.ctx.money.wallet(B.id, studioId)).toMatchObject({ tokens: 500, held: 0 });
+  });
+
+  it('an overrun on a hold that billed no vendor (a free estimate) is studio overhead, never unassigned', async () => {
+    const h = await a.ctx.money.hold(who(B), 'job_free2', 0, { perJob: false, vendor: null });
+    await a.ctx.money.settle(studioId, B.id, 'job_free2', h, 0.3, 'ran');
+    expect((await a.ctx.money.wallet(B.id, studioId)).tokens).toBe(500);
+    const over = await a.ctx.db.select().from(ledger).where(and(eq(ledger.jobId, 'job_free2'), eq(ledger.kind, 'overhead')));
+    expect(over[0]!.amountUsd).toBeCloseTo(0.3, 6);
+  });
+});

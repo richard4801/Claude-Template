@@ -42,6 +42,10 @@ const Env = z.object({
 
   // Dev mode: seed data, /v1/dev/* endpoints, sign-up without an invite. Never turn on in production.
   DEV_MODE: bool(false),
+  // Strict per-vendor money (owner 2026-12-08): a member's paid run that bills no vendor (simulated photos, the mock
+  // suite, a custom-http image endpoint) is refused in production ("refuse"); in dev it spends unassigned credit as
+  // before ("unassigned"). Default: refuse in production without DEV_MODE.
+  NO_VENDOR_RUNS: z.enum(['unassigned', 'refuse']).optional(),
   DEV_SEED: bool(false),
   DEV_OWNER_EMAIL: z.string().default('jen@studio.com'),
   DEV_OWNER_PASSWORD: z.string().default('x'),
@@ -306,6 +310,7 @@ export type Config = Omit<z.infer<typeof Env>, 'IMAGE_PROVIDER'> & {
   socialMode: 'simulated' | 'stub';
   /** AI suite (workstream 1): SUITE_MODE resolved. */
   suiteMode: 'off' | 'mock' | 'live';
+  noVendorRuns: 'unassigned' | 'refuse';
 };
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -327,7 +332,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const IMAGE_PROVIDER = c.IMAGE_PROVIDER ?? (c.REPLICATE_API_TOKEN ? 'replicate' : 'simulated');
   const videoEngineDefault = c.VIDEO_ENGINE_DEFAULT === 'replicate' && !c.REPLICATE_API_TOKEN ? 'h3' : c.VIDEO_ENGINE_DEFAULT;
   const suiteMode = c.SUITE_MODE ?? (c.NODE_ENV === 'production' && !c.DEV_MODE ? 'off' : 'mock'); // AI suite (workstream 1)
-  return { ...c, IMAGE_PROVIDER, videoEngineDefault, storage, balanceMode, socialMode, suiteMode };
+  const noVendorRuns = c.NO_VENDOR_RUNS ?? (c.NODE_ENV === 'production' && !c.DEV_MODE ? 'refuse' : 'unassigned');
+  return { ...c, IMAGE_PROVIDER, videoEngineDefault, storage, balanceMode, socialMode, suiteMode, noVendorRuns };
 }
 
 /** Safe summary for the start-up log: modes and which secrets are set (true/false), never their values. */

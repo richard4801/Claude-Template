@@ -55,7 +55,20 @@ vendor** ("$10 on WaveSpeed"). Server: `src/money/money.ts`, `src/money/vendors.
   any vendor (members' Claude included).
 - **Unassigned credit**: a member's existing tokens (the old wallet) and credit sent without a vendor stay theirs as
   *unassigned* credit; nothing moved. It is **not spendable until the owner assigns it** to a vendor
-  (`/v1/wallets/assign`). Only a run that bills no vendor (dev and simulated engines) uses it.
+  (`/v1/wallets/assign`).
+- **Runs that bill no vendor** (simulated photos or Enhance without Replicate, the mock suite, the editor's mock, a
+  custom-http image endpoint): a member's paid run is refused before it starts in production, 402 `no_vendor` "This
+  can't be charged to a provider yet · ask the studio owner"; an overrun on such a hold is studio overhead. Dev setups
+  pay them from unassigned as before. Config `NO_VENDOR_RUNS` = `refuse` | `unassigned` (default: `refuse` when
+  `NODE_ENV=production` without `DEV_MODE`). The owner's own runs are unaffected.
+- **Which vendor each paid path bills** (audit 2026-12-08): suite shots, swaps, recasts and extends: the plan's provider
+  (`replicate`, `fal`, `higgsfield`, `runpod`; a custom model: its account's kind). Hosted swap line: `replicate`, or
+  `higgsfield` when the swap engine routes there. GPU jobs (H3, Viggle, upscale, LoRA training) and their warm-up/idle
+  overhead: `runpod`. Photos (shoots, photo jobs, outfit sets and edits, character sheet fills and retakes, LoRA
+  training sets, place photos, Recreate backgrounds): the image engine or the step's model override (`replicate`,
+  `fal`, a custom model's kind). Enhance: `replicate`. Editor helpers: `anthropic` (translate), `higgsfield` (Genjutsu
+  helpers), `assemblyai` (captions on AssemblyAI), `fal` (slow motion), else `replicate`. Recreate shot briefs and
+  members' Claude: `anthropic`.
 - **Overrun** (actual cost above the hold): paid from that vendor's credit, then studio overhead; never from unassigned.
 - **Refusal** (before anything starts): 402 `insufficient_tokens` (with `vendor`), "Not enough WaveSpeed credit · ask the studio
   owner to add more". Per-vendor daily cap: 402 `over_vendor_day_limit`.
@@ -73,7 +86,7 @@ vendor** ("$10 on WaveSpeed"). Server: `src/money/money.ts`, `src/money/vendors.
 | Method | Path | Who | Body / query | Answer |
 |---|---|---|---|---|
 | GET | `/v1/balances` | both | owner: `?fresh=1` skips the 60 s cache | member or owner view (below) |
-| GET | `/v1/balances/history` | both | `vendor` (id or `unassigned`), `limit`; owner: `userId` | `{items: [{id, at, kind, vendor, name, usd, cost: 'actual'\|'estimated', jobId, note}]}` |
+| GET | `/v1/balances/history` | both | `vendor` (id or `unassigned`), `limit`; owner: `userId` | `{items: [{id, at, kind, vendor, name, usd, cost: 'actual'\|'estimated', jobId, note}]}`; `vendor` is a vendor id or the reserved value `"unassigned"` (a row on no vendor: unassigned credit, top-ups, transfers), never null |
 | POST | `/v1/wallets/transfer` | owner | `{toUserId, tokens, note?, vendor?}` (no vendor = unassigned) | as before |
 | POST | `/v1/wallets/reclaim` | owner | `{fromUserId, tokens, note?, vendor?}` | as before |
 | POST | `/v1/wallets/assign` | owner | `{userId, vendor, tokens}` (> 0 onto the vendor, < 0 back to unassigned) | `{member}` |

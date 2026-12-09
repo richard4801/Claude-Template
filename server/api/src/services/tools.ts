@@ -122,6 +122,8 @@ export class ToolService {
     if (b.realism === 'off' && b.upscale === 'off') throw badRequest('Turn on realism or upscale');
     return b;
   }
+  /** The vendor Enhance bills: Replicate when it runs there, none when it's simulated (dev). */
+  private enhanceVendor() { return this.ctx.images.toolsLive ? 'replicate' as const : null; }
   // ------------------------------------------------------------------ start
   async startEnhance(u: AuthUser, modelId: string, body: unknown) {
     const m = await this.modelFor(u, modelId);
@@ -132,7 +134,8 @@ export class ToolService {
     const per = await this.enhancePerImage(u.studioId, b.realism, b.upscale, ov);
     const all = await this.ctx.imageModels.resolveAll(u.studioId, ov);
     const id = uid('tool');
-    const bill = await new PhotoBill(this.ctx, whoOf(u), id, per * slots.length, `Enhance · ${slots.length} image${slots.length === 1 ? '' : 's'}`).start();
+    // Enhance runs its models on Replicate (images.runModel), simulated when Replicate isn't set up: not the photo engine.
+    const bill = await new PhotoBill(this.ctx, whoOf(u), id, per * slots.length, `Enhance · ${slots.length} image${slots.length === 1 ? '' : 's'}`, { vendor: this.enhanceVendor() }).start();
     const items: ToolItem[] = slots.map(s => ({ slot: s.key, label: s.label, before: s.image, results: {}, state: 'waiting', decision: 'pending', pick: null, cost: 0 }));
     const usedModels: Record<string, string> = {};
     if (b.realism !== 'off') usedModels.realism = all.realism.model;
@@ -274,7 +277,7 @@ export class ToolService {
     const o = r.options as any;
     const est = await this.enhancePerImage(u.studioId, o.realism, o.upscale, r.models as StepOverrides);
     if ((body as { dryRun?: unknown } | null)?.dryRun === true) return { dryRun: true, cost: est }; // estimate only (Claude's go-ahead)
-    const bill = await new PhotoBill(this.ctx, whoOf(u), `${r.id}_${uid('r')}`, est, 'Enhance · retry 1 image').start();
+    const bill = await new PhotoBill(this.ctx, whoOf(u), `${r.id}_${uid('r')}`, est, 'Enhance · retry 1 image', { vendor: this.enhanceVendor() }).start();
     const items = r.items.map(i => (i.slot === slot ? { ...i, state: 'running' as const, decision: 'pending' as const, pick: null, error: undefined } : { ...i }));
     const saved = await this.save(r.id, { items });
     void (async () => {

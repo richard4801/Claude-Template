@@ -235,10 +235,10 @@ export class Money {
       ? Object.assign(new ApiError(402, 'insufficient_tokens', `Not enough ${VENDOR_NAMES[vendor]} credit · ask the studio owner to add more`), { extra: { vendor } })
       : new ApiError(402, 'insufficient_tokens', `Not enough tokens · ask the studio owner for more (you have ${have})`);
   }
-  /** A member's split of `tokens` for a vendor run: their credit on that vendor first, then unassigned. Throws when short. */
   /**
    * A member's split of `tokens`: on a vendor run, all from their credit on THAT vendor (strict, owner 2026-12-08: never
-   * from unassigned); a run that bills no vendor (dev and simulated engines), from unassigned. Throws when short.
+   * from unassigned). A paid run that bills no vendor is refused in production (config noVendorRuns "refuse"); only dev
+   * and simulated setups ("unassigned") pay it from unassigned. Throws when short.
    */
   private async splitFor(u: Who, tokens: number, vendor: Vendor | null | undefined) {
     if (vendor) {
@@ -246,6 +246,8 @@ export class Money {
       if (tokens > Math.max(0, c.tokens)) throw this.shortOf(vendor, c.tokens);
       return { fromV: tokens, fromW: 0 };
     }
+    if (tokens > 0 && this.ctx.config.noVendorRuns === 'refuse')
+      throw new ApiError(402, 'no_vendor', "This can't be charged to a provider yet · ask the studio owner");
     const w = await this.wallet(u.id, u.studioId);
     if (tokens > Math.max(0, w.tokens)) throw this.shortOf(null, w.tokens);
     return { fromV: 0, fromW: tokens };
@@ -354,7 +356,7 @@ export class Money {
         const useV = Math.min(want, vt), useW = Math.min(want - useV, wt);
         let over = want - useV - useW, extraV = 0, extraW = 0;
         if (over > 0 && vendor) { const c = await this.credit(userId, studioId, vendor); extraV = Math.min(over, Math.max(0, c.tokens)); over -= extraV; }
-        if (over > 0 && !vendor) { const w = await this.wallet(userId, studioId); extraW = Math.min(over, Math.max(0, w.tokens)); over -= extraW; }
+        if (over > 0 && !vendor && this.ctx.config.noVendorRuns !== 'refuse') { const w = await this.wallet(userId, studioId); extraW = Math.min(over, Math.max(0, w.tokens)); over -= extraW; }
         if (over > 0) { overheadUsd = Math.max(0, actualUsd - this.toUsd(want - over)); want -= over; }
         if (vt || extraV) await this.moveCredit(userId, (h?.vendor ?? vendor) as Vendor, { tokens: vt - useV - extraV, held: -vt });
         await this.moveWallet(userId, { tokens: wt - useW - extraW, held: -wt });
