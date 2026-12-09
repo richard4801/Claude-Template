@@ -19,6 +19,9 @@ public struct Wallet: Codable, Hashable, Sendable {
     public var availableToSend: Double?
     public var studioBalance: Double?
     public var membersUnspentUsd: Double?
+    /// Strict per-vendor money (2026-12-08): a member's credit not yet on a vendor. `tokens` is what they can spend
+    /// (vendor credit); this is apart from it. nil on older servers.
+    public var unassignedTokens: Int?
 
     public init(userId: String, role: String, tokens: Int, usd: Double, heldTokens: Int = 0, heldUsd: Double = 0, todayUsd: Double = 0, monthUsd: Double = 0,
                 tokenUsd: Double = 0.01, balanceSource: String = "wallet", availableToSend: Double? = nil, studioBalance: Double? = nil, membersUnspentUsd: Double? = nil) {
@@ -39,6 +42,7 @@ public struct Wallet: Codable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case userId, role, tokens, usd, heldTokens, heldUsd, todayUsd, monthUsd, tokenUsd, balanceSource, availableToSend, studioBalance, membersUnspentUsd
+        case unassignedTokens
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -52,6 +56,7 @@ public struct Wallet: Codable, Hashable, Sendable {
         todayUsd = c.v(.todayUsd, 0)
         monthUsd = c.v(.monthUsd, 0)
         balanceSource = c.v(.balanceSource, "wallet")
+        unassignedTokens = c.o(.unassignedTokens)
         availableToSend = c.o(.availableToSend)
         studioBalance = c.o(.studioBalance)
         membersUnspentUsd = c.o(.membersUnspentUsd)

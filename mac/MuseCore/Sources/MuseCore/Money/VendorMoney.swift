@@ -202,7 +202,9 @@ public struct BalanceHistoryItem: Decodable, Sendable, Equatable, Identifiable {
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
-        at = c.v(.at, 0); kind = c.v(.kind, ""); vendor = c.o(.vendor); name = c.v(.name, vendor.map(VendorText.name) ?? "Unassigned")
+        // The server names unassigned credit's rows vendor "unassigned" (no vendor): read as nil.
+        let raw: String? = c.o(.vendor)
+        at = c.v(.at, 0); kind = c.v(.kind, ""); vendor = raw == "unassigned" ? nil : raw; name = c.v(.name, vendor.map(VendorText.name) ?? "Unassigned")
         usd = c.v(.usd, 0); cost = c.v(.cost, "actual"); jobId = c.o(.jobId); note = c.o(.note)
     }
 }
@@ -305,10 +307,16 @@ public enum VendorText {
         let msg = e.message.trimmingCharacters(in: .whitespaces)
         return msg.isEmpty ? "That's more than \(name(vendor))'s balance leaves for members" : msg
     }
+    /// 402 no_vendor (bundle 52): a run that can't be charged to any provider yet. The server's words, as they are.
+    public static func noVendor(_ e: ApiError) -> String {
+        let msg = e.message.trimmingCharacters(in: .whitespaces)
+        return msg.isEmpty ? "This can't be charged to a provider yet · ask the studio owner" : msg
+    }
     /// The plain words for a money refusal. `isMember` decides whether the member-only "ask the owner" copy applies.
     public static func refusal(_ e: ApiError, vendor: String?, isMember: Bool) -> String? {
         switch e.code {
         case "insufficient_tokens" where isMember && vendor != nil: return notEnough(vendor)
+        case "no_vendor" where isMember: return noVendor(e)
         case "over_vendor_balance": return overVendorBalance(e, vendor: vendor ?? "")
         case "over_vendor_day_limit", "members_claude_off": return e.message.isEmpty ? nil : e.message
         default: return nil

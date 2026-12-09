@@ -85,6 +85,9 @@ struct ChatTranscriptState: Equatable {
     var blenderFailed = false
     /// The chat is too full even for a fresh space (auto-compact tried once): New chat instead of Try again.
     var chatFull = false
+    /// The last turn was refused for money or access (no credit, members' Claude off, the day's limit): sending again
+    /// won't help, so no Try again (bundle 52).
+    var refused = false
     /// uvx is fetching Blender's tools (the relay was just switched on).
     var blenderWarming = false
 }
@@ -283,7 +286,7 @@ struct ChatTranscriptView: View {
                 if state.chatFull {
                     RButton("New chat", kind: .quiet, small: true, action: onNewChat)
                         .help("Start a new chat here and carry on")
-                } else {
+                } else if !state.refused {
                     RButton("Try again", kind: .quiet, small: true, action: onRetry)
                         .help("Send your last message again")
                 }

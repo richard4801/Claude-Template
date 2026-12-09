@@ -61,10 +61,12 @@ final class VendorMoneyTests: XCTestCase {
     func testHistory() throws {
         let h = try decode(BalanceHistory.self, """
         {"items":[{"id":"s1","at":5,"kind":"run","vendor":"replicate","name":"Replicate","usd":-0.18,"cost":"estimated","jobId":"j1","note":"Mirror selfie"},
-                  {"id":"s2","at":4,"kind":"transfer","vendor":null,"usd":0.5,"cost":"actual"}]}
+                  {"id":"s2","at":4,"kind":"transfer","vendor":null,"usd":0.5,"cost":"actual"},
+                  {"id":"s3","at":3,"kind":"transfer","vendor":"unassigned","name":"Unassigned","usd":0.5,"cost":"actual"}]}
         """)
         XCTAssertTrue(h.items[0].estimated)
         XCTAssertEqual(h.items[1].name, "Unassigned")
+        XCTAssertNil(h.items[2].vendor, "the server's \"unassigned\" is no vendor (the history says Studio)")
         XCTAssertEqual(try decode(BalanceHistory.self, "{}").items, [])
     }
 
@@ -90,6 +92,10 @@ final class VendorMoneyTests: XCTestCase {
         XCTAssertNil(VendorText.refusal(e, vendor: e.vendor, isMember: false), "owners never see the ask-the-owner line")
         let over = ApiError("over_vendor_balance", "Only $3.20 of WaveSpeed's balance is left for members", vendor: "wavespeed")
         XCTAssertEqual(VendorText.refusal(over, vendor: over.vendor, isMember: false), "Only $3.20 of WaveSpeed's balance is left for members")
+        let nv = ApiError("no_vendor", "This can't be charged to a provider yet · ask the studio owner")
+        XCTAssertEqual(VendorText.refusal(nv, vendor: nil, isMember: true), "This can't be charged to a provider yet · ask the studio owner")
+        XCTAssertNil(VendorText.refusal(nv, vendor: nil, isMember: false), "members only")
+        XCTAssertEqual(VendorText.noVendor(ApiError("no_vendor", "")), "This can't be charged to a provider yet · ask the studio owner")
         let off = ApiError("members_claude_off", "The studio owner hasn't switched on Claude for members")
         XCTAssertEqual(VendorText.refusal(off, vendor: nil, isMember: true), "The studio owner hasn't switched on Claude for members")
     }

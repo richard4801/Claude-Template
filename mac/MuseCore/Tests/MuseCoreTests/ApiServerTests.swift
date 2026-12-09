@@ -103,13 +103,14 @@ final class ApiServerTests: XCTestCase {
         await expect("owner_only") { _ = try await member.listMembers() }
         await expect("owner_only") { _ = try await member.sendTokens(TokenMove(userId: auth.user.id, tokens: 5)) }
 
-        // The owner sends 100 tokens ($1.00).
+        // The owner sends 100 tokens ($1.00) onto RunPod (strict per-vendor credit: a Viggle run is RunPod's, and
+        // unassigned credit pays for no vendor run).
         let ownerBefore = try await boss.wallet()
         XCTAssertTrue(ownerBefore.isOwner)
         let canSend = try XCTUnwrap(ownerBefore.tokensToSend)
         XCTAssertGreaterThanOrEqual(canSend, 100)
         await expect("over_allocation") { _ = try await boss.sendTokens(TokenMove(userId: auth.user.id, tokens: canSend + 1_000)) }
-        let sent = try await boss.sendTokens(TokenMove(userId: auth.user.id, tokens: 100, note: "Mac contract test"))
+        let sent = try await boss.sendTokens(TokenMove(userId: auth.user.id, tokens: 100, note: "Mac contract test", vendor: "runpod"))
         XCTAssertEqual(sent.member.tokens, 100)
         XCTAssertEqual(sent.member.email, email)
         XCTAssertEqual(try XCTUnwrap(sent.wallet.availableToSend), try XCTUnwrap(ownerBefore.availableToSend) - 1, accuracy: 1e-6)
@@ -154,7 +155,8 @@ final class ApiServerTests: XCTestCase {
         await expect("over_user_day_limit") { _ = try await member.createJob(req) }
         let uncapped = try await boss.updateMember(id: auth.user.id, MemberPatch(capPerDay: .reset))
         XCTAssertGreaterThan(uncapped.capPerDay, 0.05)
-        let back = try await boss.takeBackTokens(TokenMove(userId: auth.user.id, tokens: w3.tokens, note: "end of test"))
+        // The credit is on RunPod (strict per-vendor money): it comes back from there.
+        let back = try await boss.takeBackTokens(TokenMove(userId: auth.user.id, tokens: w3.tokens, note: "end of test", vendor: "runpod"))
         XCTAssertEqual(back.member.tokens, 0)
         await expect("insufficient_tokens") { _ = try await member.createJob(req) }
 

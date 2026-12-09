@@ -48,9 +48,15 @@ public enum MemberChat {
         case "members_claude_off": return offLine
         case "insufficient_tokens": return VendorText.notEnough(e.vendor ?? "anthropic")
         case "over_vendor_day_limit": return e.message.trimmingCharacters(in: .whitespaces).isEmpty ? dayLimit : e.message
+        case "no_vendor": return VendorText.noVendor(e)
         default: return e.friendlyMessage
         }
     }
+
+    /// Refusals that sending again can't fix (bundle 52): the chat shows the line and no Try again.
+    public static let refusalCodes: Set<String> = ["insufficient_tokens", "members_claude_off", "over_vendor_day_limit", "no_vendor"]
+    public static func isRefusal(_ error: Error) -> Bool { (error as? ApiError).map { refusalCodes.contains($0.code) } ?? false }
+    public static func isRefusal(code: String) -> Bool { refusalCodes.contains(code) }
 
     /// These lines are shown as they are (the chat's error filter would otherwise reword them).
     public static func isPlain(_ s: String) -> Bool {

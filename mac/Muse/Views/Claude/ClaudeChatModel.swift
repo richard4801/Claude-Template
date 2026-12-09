@@ -63,6 +63,8 @@ final class ClaudeChatModel {
     @ObservationIgnored private weak var service: ClaudeCodeService?
     /// Bundle 51: a turn running on the server (members' Claude), so Stop can end it.
     @ObservationIgnored private var serverTurn: Task<Void, Never>?
+    /// Bundle 52: the last server turn was refused for money or access (no Try again for it).
+    private(set) var turnRefused = false
     @ObservationIgnored private var lastContext: (kind: String, id: String, fallback: (kind: String, id: String)?)?
     /// Review mode: the sample thread is on screen (reloads leave it alone).
     @ObservationIgnored private var sampleKey: String?
@@ -349,6 +351,9 @@ final class ClaudeChatModel {
     var busy: Bool { runningHere || transcript.streaming || remoteTurn?.isOpen == true }
 
     /// The last turn's failure in plain words (nil while running or when it went well).
+    /// No Try again under a refusal that sending again can't fix.
+    var turnErrorIsRefusal: Bool { SnapshotRunner.state.memberChat == "credit" || (turnRefused && turnError != nil) }
+
     var turnError: String? {
         if SnapshotRunner.state.memberChat == "credit" { return MemberChat.words(ApiError("insufficient_tokens", "", vendor: "anthropic")) }
         guard !busy, let e = transcript.lastError else { return nil }
@@ -421,11 +426,13 @@ final class ClaudeChatModel {
         guard let api = service?.api as? any ClaudeChatTurnAPI else { return false }
         let outgoing = wrapOutgoing?(text) ?? text
         transcript.begin(userText: outgoing, source: "app")
+        turnRefused = false
         serverTurn = Task { [weak self] in
             var ended = false
             do {
                 for try await e in api.chatTurn(chatId: chatId, text: outgoing, page: nil) {
                     guard let self, !Task.isCancelled else { return }
+                    if case .error(let code, _) = e, MemberChat.isRefusal(code: code) { self.turnRefused = true }
                     if let ce = MemberChat.event(e) {
                         if case .done = ce { ended = true }
                         self.transcript.apply(ce)
@@ -434,6 +441,7 @@ final class ClaudeChatModel {
             } catch {
                 guard let self else { return }
                 ended = true
+                self.turnRefused = MemberChat.isRefusal(error)
                 self.transcript.apply(.done(ok: false, error: Task.isCancelled ? "Stopped." : MemberChat.words(error), model: nil))
             }
             if !ended, let self { self.transcript.apply(.done(ok: true, error: nil, model: nil)) }

@@ -269,7 +269,7 @@ struct ClaudeChatView: View {
             rows: rows,
             state: ChatTranscriptState(loading: model.loading, loadError: model.loadError, offline: model.offline,
                                        turnError: model.turnError, busy: model.busy, emptyHint: hint,
-                                       blenderFailed: model.blenderFailed, chatFull: model.chatFull,
+                                       blenderFailed: model.blenderFailed, chatFull: model.chatFull, refused: model.turnErrorIsRefusal,
                                        blenderWarming: blender.running && blender.toolsState == .warming),
             accessory: accessory,
             resolve: { service.resolve($0) },
