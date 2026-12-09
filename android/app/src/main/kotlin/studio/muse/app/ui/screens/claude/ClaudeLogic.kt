@@ -82,8 +82,12 @@ sealed interface LivePart {
 data class LiveTurn(
     val id: String?, val state: String = "queued", val from: String = "phone", val text: String = "",
     val parts: List<LivePart> = emptyList(), val stopping: Boolean = false, val api: Boolean = false, val error: String? = null,
+    /** The failure's code (a money or members' Claude refusal has one). */
+    val code: String? = null,
 ) {
     val active get() = state == "queued" || state == "running"
+    /** "Try again" makes sense: not for a plain refusal, which another try meets the same way (Mac bundle 52). */
+    val retryable get() = !studio.muse.app.data.MemberChat.isRefusal(code)
 }
 
 /** One row of the transcript. */
@@ -245,7 +249,7 @@ object ChatReducer {
                 val i = t.parts.indexOfFirst { it is LivePart.Tool && it.id == id }
                 ui.copy(turn = t.copy(state = "running", parts = if (i >= 0) t.parts.toMutableList().also { it[i] = part } else t.parts + part))
             }
-            "error" -> ui.copy(turn = t.copy(state = "failed", error = ev.error), notice = ev.error ?: "Claude couldn't finish")
+            "error" -> ui.copy(turn = t.copy(state = "failed", error = ev.error, code = ev.code), notice = ev.error ?: "Claude couldn't finish")
             "done" -> ui.copy(turn = t.copy(state = "done"))
             else -> ui
         }

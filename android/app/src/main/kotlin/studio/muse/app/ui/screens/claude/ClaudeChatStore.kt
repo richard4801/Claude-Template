@@ -274,6 +274,7 @@ class ClaudeChatStore(private val api: () -> ClaudeApi, private val scope: Corou
     fun retry(): Boolean {
         val u = _ui.value
         if (u.busy || u.turn?.state != "failed") return false
+        if (!u.turn.retryable) return false // a plain refusal would be refused again
         val text = ChatReducer.lastUserText(u) ?: return false
         // A member's (or a server-run) turn goes again on the server; only the owner's studio-key fallback uses api-turn.
         return if (u.turn.api && u.owner && !u.viaServer) { _ui.update { it.copy(refusedText = text) }; useApiKey() } else send(text)

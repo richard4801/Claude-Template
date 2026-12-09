@@ -375,7 +375,8 @@ private fun RowView(r: ChatRow, ui: ClaudeChatUi, actions: ClaudeChatActions, co
         is ChatRow.Ended -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MuseSpace.s3)) {
             if (r.failed) Ic("warning", 16.dp, m.roles.danger)
             T(r.text, m.scale.caption, if (r.failed) m.roles.danger else m.roles.ink2, Modifier.weight(1f, fill = false))
-            if (r.failed && !ui.busy && ui.thread != null) TextAction("Try again", actions.retryTurn)
+            // No "Try again" for a plain refusal (no credit, Claude off for members, the day's limit): it would be refused again.
+            if (r.failed && !ui.busy && ui.thread != null && ui.turn?.retryable != false) TextAction("Try again", actions.retryTurn)
         }
         ChatRow.Offline -> Fallback.decide(ui.status, ui.refusal, ui.contextKind)?.let { OfflineCard(it, ui, actions) }
         is ChatRow.Notice -> Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).press(onClick = actions.dismissNotice).semantics(mergeDescendants = true) {
