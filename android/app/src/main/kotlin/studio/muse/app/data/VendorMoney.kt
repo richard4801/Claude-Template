@@ -177,6 +177,9 @@ object VendorText {
         return if (v.estimatedMonthUsd > 0.004) "$spent · ${Pricing.money(v.estimatedMonthUsd)} estimated" else spent
     }
 
+    /** 402 no_vendor's words when the server sends none. */
+    const val NO_VENDOR = "This can't be charged to a provider yet · ask the studio owner"
+
     /** A run refused for want of one vendor's credit (members only). */
     fun notEnough(vendor: String?): String =
         if (vendor.isNullOrBlank()) "Not enough credit · ask the studio owner to add more" else "Not enough ${name(vendor)} credit · ask the studio owner to add more"
@@ -186,6 +189,8 @@ object VendorText {
         val msg = message?.trim().orEmpty()
         return when (code) {
             "insufficient_tokens" -> if (member && vendor != null) notEnough(vendor) else null
+            // A run that can't be charged to any provider yet: the server's words as they are (members only).
+            "no_vendor" -> if (member) msg.ifEmpty { NO_VENDOR } else null
             "over_vendor_balance" -> msg.ifEmpty { "That's more than ${vendor?.let { name(it) } ?: "that vendor"}'s balance leaves for members" }
             "over_vendor_day_limit", "members_claude_off" -> msg.ifEmpty { null }
             else -> null
@@ -248,13 +253,14 @@ object MemberChat {
     /** A refusal or failure in plain words: Claude off, no Anthropic credit, the day's limit, else the server's words. */
     fun words(code: String?, message: String?, vendor: String? = null): String = when (code) {
         "members_claude_off" -> OFF_LINE
+        "no_vendor" -> message?.trim()?.ifEmpty { null } ?: VendorText.NO_VENDOR
         "insufficient_tokens" -> VendorText.notEnough(vendor ?: "anthropic")
         "over_vendor_day_limit" -> message?.trim()?.ifEmpty { null } ?: DAY_LIMIT
         else -> message?.trim()?.ifEmpty { null } ?: "Claude couldn't finish"
     }
 
     /** Refusals another try meets the same way: no "Try again" for them. */
-    val REFUSALS = setOf("insufficient_tokens", "members_claude_off", "over_vendor_day_limit")
+    val REFUSALS = setOf("insufficient_tokens", "no_vendor", "members_claude_off", "over_vendor_day_limit")
     fun isRefusal(code: String?) = code in REFUSALS
 
     /** These lines are shown as they are. */

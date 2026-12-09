@@ -159,6 +159,13 @@ class VendorMoneyTest {
         assertEquals("That's more than WaveSpeed's balance leaves for members", VendorText.refusal("over_vendor_balance", "", "wavespeed", false))
         assertEquals("Not spendable until the studio owner assigns it to a provider", VendorText.UNASSIGNED_NOTE)
         assertTrue("the member filter keeps vendor names in this line", MemberChat.isPlain(VendorText.notEnough("replicate")))
+        // 402 no_vendor: the server's words as they are, members only, no Try again, through the member filter.
+        assertEquals("This can't be charged to a provider yet · ask the studio owner", VendorText.refusal("no_vendor", "This can't be charged to a provider yet · ask the studio owner", null, member = true))
+        assertEquals(VendorText.NO_VENDOR, VendorText.refusal("no_vendor", "", null, member = true))
+        assertNull(VendorText.refusal("no_vendor", "x", null, member = false))
+        assertTrue(MemberChat.isPlain(VendorText.NO_VENDOR))
+        assertTrue(MemberChat.isRefusal("no_vendor"))
+        assertEquals(VendorText.NO_VENDOR, MemberChat.words("no_vendor", ""))
     }
 
     @Test fun ownerFormWords() {
