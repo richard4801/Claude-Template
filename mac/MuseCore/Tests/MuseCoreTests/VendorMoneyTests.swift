@@ -92,6 +92,10 @@ final class VendorMoneyTests: XCTestCase {
         XCTAssertNil(VendorText.refusal(e, vendor: e.vendor, isMember: false), "owners never see the ask-the-owner line")
         let over = ApiError("over_vendor_balance", "Only $3.20 of WaveSpeed's balance is left for members", vendor: "wavespeed")
         XCTAssertEqual(VendorText.refusal(over, vendor: over.vendor, isMember: false), "Only $3.20 of WaveSpeed's balance is left for members")
+        let nv = ApiError("no_vendor", "This can't be charged to a provider yet · ask the studio owner")
+        XCTAssertEqual(VendorText.refusal(nv, vendor: nil, isMember: true), "This can't be charged to a provider yet · ask the studio owner")
+        XCTAssertNil(VendorText.refusal(nv, vendor: nil, isMember: false), "members only")
+        XCTAssertEqual(VendorText.noVendor(ApiError("no_vendor", "")), "This can't be charged to a provider yet · ask the studio owner")
         let off = ApiError("members_claude_off", "The studio owner hasn't switched on Claude for members")
         XCTAssertEqual(VendorText.refusal(off, vendor: nil, isMember: true), "The studio owner hasn't switched on Claude for members")
     }

@@ -307,10 +307,16 @@ public enum VendorText {
         let msg = e.message.trimmingCharacters(in: .whitespaces)
         return msg.isEmpty ? "That's more than \(name(vendor))'s balance leaves for members" : msg
     }
+    /// 402 no_vendor (bundle 52): a run that can't be charged to any provider yet. The server's words, as they are.
+    public static func noVendor(_ e: ApiError) -> String {
+        let msg = e.message.trimmingCharacters(in: .whitespaces)
+        return msg.isEmpty ? "This can't be charged to a provider yet · ask the studio owner" : msg
+    }
     /// The plain words for a money refusal. `isMember` decides whether the member-only "ask the owner" copy applies.
     public static func refusal(_ e: ApiError, vendor: String?, isMember: Bool) -> String? {
         switch e.code {
         case "insufficient_tokens" where isMember && vendor != nil: return notEnough(vendor)
+        case "no_vendor" where isMember: return noVendor(e)
         case "over_vendor_balance": return overVendorBalance(e, vendor: vendor ?? "")
         case "over_vendor_day_limit", "members_claude_off": return e.message.isEmpty ? nil : e.message
         default: return nil
